@@ -3,7 +3,7 @@ using SherpaOnnx;
 
 class Voices : IDisposable
 {
-    SpeakerEmbeddingExtractor net = new(new SpeakerEmbeddingExtractorConfig { Model = Path.Combine(AppContext.BaseDirectory, "voice.onnx"), NumThreads = 2, Provider = "cpu" });
+    SpeakerEmbeddingExtractor net = new(new SpeakerEmbeddingExtractorConfig { Model = Models.PathFor("voice.onnx"), NumThreads = 2, Provider = "cpu" });
     public void Dispose() => net.Dispose();
     public float[] Encode(float[] data)
     {

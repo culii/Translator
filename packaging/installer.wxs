@@ -1,0 +1,26 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Translator" Manufacturer="Translator" Version="$(var.Version)" UpgradeCode="49ED39AE-3E40-4C4A-A30F-2904D570051E" Scope="perUser" Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed." Schedule="afterInstallInitialize"/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Translator" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="A60A03D0-F906-4090-83DB-CCBCABF4975B">
+        <Shortcut Id="Launch" Name="Translator" Target="[INSTALLFOLDER]Translator.exe" WorkingDirectory="INSTALLFOLDER"/>
+        <RegistryValue Root="HKCU" Key="Software\Translator" Name="StartMenu" Type="integer" Value="1" KeyPath="yes"/>
+      </Component>
+    </StandardDirectory>
+    <Feature Id="App">
+      <ComponentRef Id="StartMenu"/>
+      <ComponentGroupRef Id="Payload"/>
+    </Feature>
+  </Package>
+  <Fragment>
+    <ComponentGroup Id="Payload" Directory="INSTALLFOLDER">
+      <Files Include="..\dist\**" />
+    </ComponentGroup>
+  </Fragment>
+</Wix>

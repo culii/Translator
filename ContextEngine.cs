@@ -26,7 +26,7 @@ class ContextEngine : IDisposable
             var key = Guid.NewGuid().ToString("N");
             http.BaseAddress = new Uri("http://127.0.0.1:" + port);
             http.DefaultRequestHeaders.Authorization = new("Bearer", key);
-            var info = new ProcessStartInfo(Path.Combine(root, "engine", "llama-server.exe"), $"-m context.gguf --host 127.0.0.1 --port {port} --api-key {key} --no-webui --no-slots --log-disable -ngl 99 -c 2048 -np 1 -t 3") { WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
+            var info = new ProcessStartInfo(Path.Combine(root, "engine", "llama-server.exe"), $"-m \"{Models.PathFor("context.gguf")}\" --host 127.0.0.1 --port {port} --api-key {key} --no-webui --no-slots --log-disable -ngl 99 -c 2048 -np 1 -t 3") { WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
             lock (this) { if (closed) return; server = Process.Start(info); }
             for (int i = 0; i < 200; i++)
             {
@@ -34,7 +34,7 @@ class ContextEngine : IDisposable
                 try { using var check = await http.GetAsync("/health"); if (check.IsSuccessStatusCode) break; } catch (HttpRequestException) { }
                 await Task.Delay(200);
             }
-            using var f = WhisperFactory.FromPath(Path.Combine(root, "medium.bin"));
+            using var f = WhisperFactory.FromPath(Models.PathFor("medium.bin"));
             using var p = f.CreateBuilder().WithLanguage("zh").WithThreads(3).WithNoContext().WithSingleSegment().WithTemperature(0).WithTemperatureInc(0).WithMaxTokensPerSegment(75).WithAudioContextSize(512).Build();
             var history = new Queue<string>(); int generation = -1;
             State?.Invoke("ready");

@@ -1,0 +1,4 @@
+voice.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx 53CAB20BA8F2EB2F6E2D89ECC18E88EF3222169B61B4419CBC13666744A4574B
+large.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin 64D182B440B98D5203C4F9BD541544D84C605196C4F7B845DFA11FB23594D1E2
+medium.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin 6C14D5ADEE5F86394037B4E4E8B59F1673B6CEE10E3CF0B11BBDBEE79C156208
+context.gguf https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597

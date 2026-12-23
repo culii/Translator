@@ -1,41 +1,68 @@
-# Kick Duo Captions
+# Translator
 
-A Windows overlay for following a two-person Mandarin conversation in English on Kick. Live captions appear first. A local language model can revise a completed line while the next line is being translated.
+Live English subtitles for Mandarin audio from one browser tab on Windows. Use it with a livestream, a video or a two-person conversation. The overlay stays above the browser, colours each speaker and can revise a line using the preceding conversation.
 
-## Build and run
+**[Download Translator for Windows x64](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi)** · [Release notes and SHA-256 checksum](https://github.com/culii/Translator/releases/latest)
 
-Use 64-bit Windows 11, PowerShell 7, the .NET 8 SDK and Visual Studio Build Tools with Desktop development with C++ and a recent Windows SDK. A Vulkan GPU with room for several models is recommended. Allow about 10 GB of disk space for dependencies and models.
+## Install
 
-From the repository folder in PowerShell 7, run
+1. On Windows 11 x64, download and run **Translator-win-x64.msi**. The installer includes the app, .NET and the local inference engine. The installer is unsigned, so Windows may show an unknown publisher warning. Use the official release and compare the published SHA-256 checksum if needed.
+2. Open **Translator** from Start. Click **Download** to fetch about **7.2 GB** of AI models from GitHub and Hugging Face. Allow at least 10 GB free for the installation. A Vulkan-capable GPU with room for multiple models is recommended. Processing speed depends on the hardware.
+3. Keep the app open while it checks each file. If a download fails, choose **Retry**. Completed models are reused. An interrupted file starts over.
 
-    ./setup.ps1
+## Share one tab
 
-The setup script compiles the app, restores NuGet packages and downloads the models and inference engine. It checks the SHA-256 hashes of direct downloads. If a download fails, rerun setup. If an existing file fails its checksum, remove only that file and retry.
+1. Play the audio in a tab in **Chrome or Edge**. You can try other desktop browsers that support sharing a tab with audio.
+2. Click **Share tab** in the overlay to open the local sharing page in your default browser. To use a different browser, click **Copy link** and paste it into a new tab in the browser playing the stream. Keep this session link private.
+3. Click **Choose tab** on the page. Select the stream under the browser's tabs, turn on **Share tab audio** and confirm. A window, an entire screen or a tab without an audio track will be rejected.
+4. Leave the sharing page open and return to the stream. Drag the overlay by its title bar to position it. Switching tabs does not change what is translated. To change sources, click **Stop sharing**, then choose another tab.
 
-Open a Kick stream as the active tab in one Firefox instance. Then run
+If Firefox or another browser offers only windows or screens, or you cannot enable tab audio, open both the stream and the sharing page in Chrome or Edge. Translator does not fall back to desktop or browser-wide capture. Some protected media cannot be shared.
 
-    ./dist/Live.exe
+## Read the captions
 
-Keep the dist folder together. Drag the title bar to position the overlay. The first run may take a while to warm up. If the app cannot find the stream, make sure the Firefox window title contains “on KICK” and reopen the app.
+| Control or indicator | What it does |
+| --- | --- |
+| Cyan A / gold B | Automatically matches two voices. White means the match is uncertain. |
+| Learn A / Learn B | After someone speaks alone for three seconds, click their button. It uses the **previous** three seconds. Repeat for the other person. Retry if the sample was unclear. |
+| Reset voices | Clears learned voices. Changing the shared source or closing the app also clears them. |
+| Context on / off | Toggles background revisions. The first translation appears without waiting for the context model. Both passes share hardware, so heavy GPU use can affect latency. |
+| ✓ | The context model returned a subtitle. It may still contain mistakes. |
+| Pause | Stops adding samples to the caption buffer. Use **Stop sharing** in the browser to end the audio connection. |
 
-## Follow the conversation
+The app estimates who is speaking. It does not identify people by name. Overlapping voices, music, slang and very short replies can cause mistakes. The context model checks the English draft against a Mandarin transcript and up to four previous turns. A late result can update its own visible line but cannot replace a newer one.
 
-- **A** is cyan and **B** is gold. White means the voice match is uncertain. The app tries to learn two voices automatically.
-- For more consistent colours, wait for one person to speak alone for three seconds and immediately click **Learn A**. Repeat with the other person and **Learn B**. The app uses the preceding three seconds. A locked voice stays fixed until retrained, reset or closed. If you see **Retry**, wait for a clearer sample.
-- **Reset voices** clears both matches. Overlapping speech, music, very short replies and extra voices can still confuse the matcher. Names are never inferred.
-- A check mark means the context model returned a revision. It does not certify accuracy. The model sees up to four previous turns. It can make mistakes. Click **Context on** to turn revisions off. The models remain loaded. Late results cannot replace a newer line.
-- **Pause** stops adding audio to the caption buffer. Close the overlay to end the session.
+## Privacy and storage
 
-## Capture and privacy
+The browser requires a video track to open its sharing picker. The sharing page rejects non-tab sources, disables the video track and sends only mono audio to a local loopback connection. It does not read video frames or request a microphone. The context engine also runs on loopback. The app keeps recent speech and voice features in memory and does not save transcripts or voice profiles.
 
-Windows process loopback captures the Firefox process tree that showed Kick at launch. Other audible tabs in that instance are included. Use a dedicated Firefox profile or mute other tabs for isolation. Close the overlay when you finish watching. It keeps following that Firefox instance even after a tab switch.
+The installer places the program in `%LOCALAPPDATA%\Programs\Translator`. Verified AI models stay in `%LOCALAPPDATA%\Translator\Models` so updates can reuse them. To uninstall, close the app and remove **Translator** in Windows Settings → Apps → Installed apps. To reclaim the model space too, remove that Models folder after uninstalling.
 
-After setup, inference runs locally. The app keeps a rolling audio buffer, voice features and recent dialogue in memory. It does not save a transcript or voice profiles. The local llama.cpp process listens on a random loopback port with a per-session key. Inference shares GPU resources with the live translator, so a busy GPU can still slow the first pass.
+## Updates
+
+Close Translator, download the [latest MSI](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi) and run it over the existing installation. There is no automatic update check. You only need to download new model files when their checksums change or files are missing or damaged.
+
+## Build from source
+
+For development, install PowerShell 7, the .NET 8 SDK and the x64 Visual C++ runtime. In a Windows checkout run
+
+```powershell
+./setup.ps1
+./dist/Translator.exe
+```
+
+The source build downloads models into dist. The packaged build uses a separate per-user cache. The model manifest lists direct URLs and SHA-256 hashes.
+
+## Publish a release
+
+Maintainers can push tested changes to main, then select **Actions → Windows installer → Run workflow** on main. Enter a new three-part version such as `1.0.1` without a leading v. Alternatively, push a new tag such as `v1.0.1`. Use one method per version. A regular push to main does not publish an installer.
+
+GitHub Actions runs the picker tests, builds a self-contained x64 MSI, checks installation and removal on a clean runner, and publishes the installer and its SHA-256 checksum. No local compilation is required. To package locally, install the Visual Studio C++ build tools with the x64 CRT redistributable files, then run `./packaging/build.ps1 -Version 1.0.1` in PowerShell 7. The output is in release. The smoke test installs and uninstalls the app and is intended only for a clean test account.
 
 ## Components
 
-- [Whisper.net](https://github.com/sandrohanea/whisper.net) and [Whisper models](https://huggingface.co/ggerganov/whisper.cpp) for Large-v3 live translation and Medium Mandarin transcription
+- [Whisper.net](https://github.com/sandrohanea/whisper.net) and [Whisper models](https://huggingface.co/ggerganov/whisper.cpp) for Large-v3 translation and Medium Mandarin transcription
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [3D-Speaker](https://github.com/modelscope/3D-Speaker) for voice matching
-- [llama.cpp](https://github.com/ggml-org/llama.cpp) and [Qwen3-4B-Instruct-2507 GGUF](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) for background revisions
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) and [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) for contextual revisions
 
-This repository contains source and setup instructions. External dependencies and models are distributed by their respective projects under their own terms. This is an independent project.
+See [third-party notices](packaging/notices) and the respective projects for their terms.

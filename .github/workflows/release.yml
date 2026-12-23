@@ -1,0 +1,46 @@
+name: Windows installer
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'New version number, e.g. 1.0.1 (no v)'
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency: release-${{ inputs.version || github.ref_name }}
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and verify
+        shell: pwsh
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:REQUESTED } else { $env:GITHUB_REF_NAME -creplace '^v','' }
+          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Use a three-part release version' }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          node packaging/check.cjs
+          if ($LASTEXITCODE) { throw 'Picker checks failed' }
+          ./packaging/build.ps1 -Version $version
+          ./packaging/smoke.ps1
+      - name: Publish installer and checksum
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:VERSION"
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            git ls-remote --exit-code origin "refs/tags/$tag" | Out-Null
+            if ($LASTEXITCODE -eq 0) { throw 'Tag already exists. Use a new version.' }
+            if ($LASTEXITCODE -ne 2) { throw 'Could not check tags' }
+          }
+          gh release create $tag release/Translator-win-x64.msi release/Translator-win-x64.msi.sha256 --target $env:GITHUB_SHA --title "Translator $tag" --notes-file packaging/release.md --generate-notes

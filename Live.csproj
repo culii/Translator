@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><AssemblySearchPaths>{HintPathFromItem};{TargetFrameworkDirectory};{RawFileName}</AssemblySearchPaths><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><RuntimeIdentifier>win-x64</RuntimeIdentifier></PropertyGroup>
-<ItemGroup><Reference Include="sherpa-onnx"><HintPath>$(MSBuildProjectDirectory)/deps/sherpa/lib/net8.0/sherpa-onnx.dll</HintPath></Reference><PackageReference Include="org.k2fsa.sherpa.onnx.runtime.win-x64" Version="2.0.4"/>
+<PropertyGroup><DefaultItemExcludes>$(DefaultItemExcludes);deps/**;dist/**;work/**;outputs/**;release/**</DefaultItemExcludes><AssemblySearchPaths>{HintPathFromItem};{TargetFrameworkDirectory};{RawFileName}</AssemblySearchPaths><AssemblyName>Translator</AssemblyName><OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><RuntimeIdentifier>win-x64</RuntimeIdentifier></PropertyGroup>
+<ItemGroup>
+<FrameworkReference Include="Microsoft.AspNetCore.App" />
+<EmbeddedResource Include="share.html" LogicalName="share.html" />
+<EmbeddedResource Include="audio.js" LogicalName="audio.js" />
+<EmbeddedResource Include="models.txt" LogicalName="models.txt" />
+<Reference Include="sherpa-onnx"><HintPath>$(MSBuildProjectDirectory)/deps/sherpa/lib/net8.0/sherpa-onnx.dll</HintPath></Reference><PackageReference Include="org.k2fsa.sherpa.onnx.runtime.win-x64" Version="2.0.4"/>
 <PackageReference Include="Whisper.net" Version="1.9.6"/>
 <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.6"/>
 <PackageReference Include="Whisper.net.Runtime" Version="1.9.6"/>

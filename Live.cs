@@ -1,12 +1,29 @@
 using Whisper.net;
 using Whisper.net.LibraryLoader;
-using System.Runtime.InteropServices;
+
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 class Live : Form
 {
-    delegate int Audio(IntPtr ptr, int n);
-    [DllImport("audio.dll")] static extern int listenToPid(int pid, Audio cb);
+    readonly TabCapture capture = new();
+    readonly Button share = new() { Text = "Share tab", Enabled = false, ForeColor = Color.LightSkyBlue };
+    readonly Button copy = new() { Text = "Copy link", Enabled = false };
+    volatile bool connected;
+    void ChangeSource(bool on)
+    {
+        lock (samples)
+        {
+            connected = on;
+            epoch++; contextGen++; reset++; recent.Clear(); samples.Clear(); silence = 0; learn = -1;
+        }
+        if (!ended) BeginInvoke(() => {
+            a.Text="Learn A"; b.Text="Learn B"; history.Text=""; caption.Tag=null;
+            caption.ForeColor=Color.White;
+            caption.Text=paused?"Paused":on?"Listening to shared tab…":"Click Share tab, or copy the link to another browser.";
+            Text=on?"Translator • Tab connected":"Translator • Waiting for tab";
+            share.Enabled=copy.Enabled=!on;
+        });
+    }
     Label caption = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Loading conversation model...", Font = new Font("Segoe UI", 17, FontStyle.Bold), AutoEllipsis = true };
     Label history = new() { Dock = DockStyle.Top, Height = 57, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.LightSteelBlue, Font = new Font("Segoe UI", 13), AutoEllipsis = true };
     List<float> samples = new(), recent = new();
@@ -42,27 +59,35 @@ class Live : Form
     volatile bool paused, ended;
     int epoch, silence, reset;
     long received;
-    [STAThread] static void Main() { ApplicationConfiguration.Initialize(); Application.Run(new Live()); }
+    [STAThread] static void Main() { ApplicationConfiguration.Initialize(); if (Models.EnsureReady()) Application.Run(new Live()); }
     Live()
     {
-        Text = "Kick • Mandarin to English"; BackColor = Color.FromArgb(16, 20, 27); ForeColor = Color.White; Opacity = .95; TopMost = true;
+        Text = "Translator • Mandarin to English"; BackColor = Color.FromArgb(16, 20, 27); ForeColor = Color.White; Opacity = .95; TopMost = true;
         var r = Screen.PrimaryScreen.WorkingArea;
-        Bounds = new Rectangle(r.Left + r.Width / 7, r.Bottom - 280, r.Width * 5 / 7, 206);
-        MinimumSize = new Size(480, 190);
+        Bounds = new Rectangle(r.Left + r.Width / 7, r.Bottom - 302, r.Width * 5 / 7, 264);
+        MinimumSize = new Size(510, 248);
         var pause = new Button { Text = "Pause", Dock = DockStyle.Right, Width = 74, FlatStyle = FlatStyle.Flat };
         pause.Click += (_, _) => { lock (samples) { paused = !paused; caption.Tag = null; epoch++; contextGen++; learn = -1; recent.Clear(); samples.Clear(); silence = 0; pause.Text = paused ? "Resume" : "Pause"; history.Text = ""; caption.Text = paused ? "Paused" : "Listening..."; } };
-        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 110, RowCount = 5, ColumnCount = 1 };
-        for (int j = 0; j < 5; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 20));
+        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 110, RowCount = 7, ColumnCount = 1 };
+        for (int j = 0; j < 7; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 7));
         var clear = new Button { Text = "Reset voices", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat };
         clear.Click += (_, _) => { lock (samples) { epoch++; reset++; contextGen++; a.Text = "Learn A"; b.Text = "Learn B"; learn = -1; recent.Clear(); samples.Clear(); silence = 0; caption.Tag = null; history.Text = ""; caption.ForeColor = Color.White; caption.Text = paused ? "Paused" : "Learning voices..."; } };
         a.Click += (_, _) => Learn(0); b.Click += (_, _) => Learn(1);
         var toggle = new Button { Text = "Context on" };
         toggle.Click += (_, _) => { enabled = !enabled; contextGen++; toggle.Text = enabled ? "Context on" : "Context off"; };
-        foreach (var btn in new[] { a, b, clear, toggle, pause }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
+        share.Click += (_, _) => {
+            try { Process.Start(new ProcessStartInfo(capture.Url) { UseShellExecute = true }); }
+            catch { caption.Text="Click Copy link and paste it into your browser."; }
+        };
+        copy.Click += (_, _) => {
+            try { Clipboard.SetText(capture.Url); caption.Text="Paste the link in the browser playing your stream."; }
+            catch { caption.Text="Clipboard busy. Try again."; }
+        };
+        foreach (var btn in new[] { share, copy, a, b, clear, toggle, pause }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
         context.Result = Review; context.State = x => state = x;
         var tips = new ToolTip(); tips.SetToolTip(a, "Use the last 3 seconds of clear speech for A"); tips.SetToolTip(b, "Use the last 3 seconds of clear speech for B");
         Controls.Add(caption); Controls.Add(history); Controls.Add(panel);
-        FormClosing += (_, _) => { ended = true; context.Dispose(); };
+        FormClosing += (_, _) => { ended = true; capture.Stop(); context.Dispose(); };
         Shown += (_, _) => Task.Run(Run);
     }
     void ShowLine(string line, string status, int id, bool next = false, int speaker = -1, int num = -1)
@@ -71,7 +96,7 @@ class Live : Form
         {
             if (id == epoch)
             {
-                Text = "Mandarin → English   •   Firefox   •   " + status + " • Context " + (enabled ? state : "off");
+                Text = "Mandarin → English   •   Shared tab   •   " + status + " • Context " + (enabled ? state : "off");
                 if (next && caption.Tag != null) { history.Tag = caption.Tag; history.Text = caption.Text; history.ForeColor = caption.ForeColor; }
                 caption.ForeColor = speaker == 0 ? Color.FromArgb(102, 224, 255) : speaker == 1 ? Color.FromArgb(255, 202, 102) : Color.White;
                 if (speaker >= 0) line = (speaker == 0 ? "A   " : "B   ") + line;
@@ -79,14 +104,12 @@ class Live : Form
             }
         });
     }
-    int Input(IntPtr ptr, int n)
+    void Input(short[] b)
     {
-        if (ended) return 0;
-        if (paused) return 1;
-        short[] b = new short[n]; if (ptr != IntPtr.Zero) Marshal.Copy(ptr, b, 0, n);
+        int n = b.Length;
         lock (samples)
         {
-            if (paused) return 1;
+            if (paused || ended || !connected) return;
             double power = 0;
             foreach (short x in b) { float y = x / 32768f; power += y * y; samples.Add(y); recent.Add(y); }
             if (recent.Count > 48000) recent.RemoveRange(0, recent.Count - 48000);
@@ -95,34 +118,29 @@ class Live : Form
             if (samples.Count > 160000) samples.RemoveRange(0, samples.Count - 160000);
             received += n;
         }
-        return 1;
+
     }
     async Task Run()
     {
         try
         {
-            var targets = Process.GetProcessesByName("firefox").Where(x => x.MainWindowTitle.Contains("on KICK", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (targets.Length != 1) throw new Exception("Bring the Kick stream to the front in one Firefox instance, then reopen this overlay.");
-            var target = targets[0];
+            await capture.Start(Input, ChangeSource);
+            if (ended) { capture.Stop(); return; }
+            ChangeSource(false);
             using var voices = new Voices();
-            using var f = WhisperFactory.FromPath(Path.Combine(AppContext.BaseDirectory, "large.bin"));
+            using var f = WhisperFactory.FromPath(Models.PathFor("large.bin"));
             WhisperProcessorBuilder Settings() => f.CreateBuilder().WithLanguage("zh").WithTranslate().WithThreads(6).WithNoContext().WithSingleSegment().WithTemperature(0).WithTemperatureInc(0).WithMaxTokensPerSegment(60).WithAudioContextSize(512);
             using var fast = Settings().Build();
             using var careful = Settings().WithBeamSearchSamplingStrategy(o => o.WithBeamSize(3)).Build();
             string backend = RuntimeOptions.LoadedLibrary.ToString();
-            ShowLine("Preparing Large-v3...", backend, epoch);
+
             foreach (var warm in new[] { fast, careful }) { await foreach (var segment in warm.ProcessAsync(new float[25600])) { } }
             _ = Task.Run(context.Start);
             int num = 0, previousVoice = -1; string previousLine = null; float[] previousData = null;
-            var capture = Task.Factory.StartNew(() => listenToPid(target.Id, Input), TaskCreationOptions.LongRunning);
-            ShowLine(null, backend + " • waiting for Kick", epoch);
-            BeginInvoke(() => caption.Text = "Listening to Firefox...");
             bool light = false; long prev = 0; bool next = false; int current = -1, gen = 0, lastEpoch = 0;
             while (!ended)
             {
                 await Task.Delay(50);
-                if (capture.IsCompleted) { Marshal.ThrowExceptionForHR(await capture); return; }
-                if (target.HasExited) throw new Exception("Firefox closed. Reopen this overlay with Kick playing.");
                 float[] data; int id, tail, cg; bool final;
                 int k; float[] example;
                 lock (samples) { k = learn; example = clip; learn = -1; clip = null; }
@@ -134,7 +152,7 @@ class Live : Form
                 }
                 lock (samples)
                 {
-                    if (paused) continue;
+                    if (paused || !connected) continue;
                     id = epoch; cg = contextGen;
                     if (lastEpoch != id) { current = -1; next = false; previousLine = null; lastEpoch = id; }
                     if (gen != reset) { voices.Clear(); gen = reset; }
