@@ -5,23 +5,64 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 class Live : Form
 {
-    readonly TabCapture capture = new();
-    readonly Button share = new() { Text = "Share tab", Enabled = false, ForeColor = Color.LightSkyBlue };
-    readonly Button copy = new() { Text = "Copy link", Enabled = false };
+    readonly Button select = new() { Text = "Select application", ForeColor = Color.LightSkyBlue };
+    readonly Button stop = new() { Text = "Stop", Enabled = false };
+    readonly Button pause = new() { Text = "Pause", Enabled = false };
+    CancellationTokenSource capture;
     volatile bool connected;
-    void ChangeSource(bool on)
+    string sourceName = "";
+    string audioStatus = "";
+    void StopSource(string message = "Select an application to translate its audio.")
     {
-        lock (samples)
+        lock(samples)
         {
-            connected = on;
-            epoch++; contextGen++; reset++; recent.Clear(); samples.Clear(); silence = 0; learn = -1;
+            capture?.Cancel();
+            capture = null;
+            connected = false;
+            paused = false;
+            epoch++; contextGen++; reset++;
+            recent.Clear(); samples.Clear(); silence = 0; learn = -1; clip = null;
         }
-        if (!ended) BeginInvoke(() => {
-            a.Text="Learn A"; b.Text="Learn B"; history.Text=""; caption.Tag=null;
-            caption.ForeColor=Color.White;
-            caption.Text=paused?"Paused":on?"Listening to shared tab…":"Choose Share tab or Firefox to start.";
-            Text=on?"Translator • Tab connected":"Translator • Waiting for tab";
-            share.Enabled=copy.Enabled=!on;
+        sourceName = audioStatus = "";
+        pause.Text = "Pause";
+        stop.Enabled = pause.Enabled = a.Enabled = b.Enabled = false;
+        a.Text = "Learn A"; b.Text = "Learn B";
+        caption.Tag = history.Tag = null;
+        history.Text = "";
+        caption.ForeColor = Color.White;
+        caption.Text = message;
+        Text = "Translator • Select application";
+    }
+
+    void StartSource(AppSource app)
+    {
+        StopSource("Connecting to " + app.Name + "…");
+        sourceName = app.Name + " (" + app.Pid + ")";
+        Text = "Translator • " + sourceName;
+        var session = new CancellationTokenSource();
+        var token = session.Token;
+        lock(samples) { capture = session; connected = true; }
+        stop.Enabled = pause.Enabled = a.Enabled = b.Enabled = true;
+        _ = Task.Run(() => {
+            string message = app.Name + " closed. Select another application.";
+            try {
+                app.Listen(token, block => Input(block, session), status => {
+                    if (ended || token.IsCancellationRequested) return;
+                    BeginInvoke(() => {
+                        if (capture != session) return;
+                        audioStatus = status;
+                        Text = "Translator • " + sourceName + " • " + status;
+                        if (!paused && caption.Tag == null) caption.Text = status + " • " + app.Name;
+                    });
+                });
+            }
+            catch (Exception ex) { message = "Could not capture " + app.Name + ". " + ex.GetBaseException().Message; }
+            if (!ended && IsHandleCreated) {
+                try { BeginInvoke(() => {
+                    if (capture == session) StopSource(message);
+                    session.Dispose();
+                }); } catch (InvalidOperationException) { session.Dispose(); }
+            } else session.Dispose();
         });
     }
     Label caption = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Loading conversation model...", Font = new Font("Segoe UI", 17, FontStyle.Bold), AutoEllipsis = true };
@@ -38,7 +79,7 @@ class Live : Form
     {
         lock (samples)
         {
-            if (paused) return;
+            if (paused || !connected) return;
             clip = recent.ToArray(); learn = k;
             (k == 0 ? a : b).Text = "Checking";
         }
@@ -64,40 +105,28 @@ class Live : Form
     {
         Text = "Translator • Mandarin to English"; BackColor = Color.FromArgb(16, 20, 27); ForeColor = Color.White; Opacity = .95; TopMost = true;
         var r = Screen.PrimaryScreen.WorkingArea;
-        Bounds = new Rectangle(r.Left + r.Width / 7, r.Bottom - 334, r.Width * 5 / 7, 296);
-        MinimumSize = new Size(510, 285);
-        var pause = new Button { Text = "Pause", Dock = DockStyle.Right, Width = 74, FlatStyle = FlatStyle.Flat };
+        Bounds = new Rectangle(r.Left + r.Width / 7, r.Bottom - 295, r.Width * 5 / 7, 253);
+        MinimumSize = new Size(540, 240);
         pause.Click += (_, _) => { lock (samples) { paused = !paused; caption.Tag = null; epoch++; contextGen++; learn = -1; recent.Clear(); samples.Clear(); silence = 0; pause.Text = paused ? "Resume" : "Pause"; history.Text = ""; caption.Text = paused ? "Paused" : "Listening..."; } };
-        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 110, RowCount = 8, ColumnCount = 1 };
-        for (int j = 0; j < 8; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 8));
+        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 142, RowCount = 7, ColumnCount = 1 };
+        for (int j = 0; j < 7; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 7));
         var clear = new Button { Text = "Reset voices", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat };
-        clear.Click += (_, _) => { lock (samples) { epoch++; reset++; contextGen++; a.Text = "Learn A"; b.Text = "Learn B"; learn = -1; recent.Clear(); samples.Clear(); silence = 0; caption.Tag = null; history.Text = ""; caption.ForeColor = Color.White; caption.Text = paused ? "Paused" : "Learning voices..."; } };
+        clear.Click += (_, _) => { if (!connected) return; lock (samples) { epoch++; reset++; contextGen++; a.Text = "Learn A"; b.Text = "Learn B"; learn = -1; recent.Clear(); samples.Clear(); silence = 0; caption.Tag = null; history.Text = ""; caption.ForeColor = Color.White; caption.Text = paused ? "Paused" : "Learning voices..."; } };
         a.Click += (_, _) => Learn(0); b.Click += (_, _) => Learn(1);
         var toggle = new Button { Text = "Context on" };
         toggle.Click += (_, _) => { enabled = !enabled; contextGen++; toggle.Text = enabled ? "Context on" : "Context off"; };
-        share.Click += (_, _) => {
-            try { Process.Start(new ProcessStartInfo(capture.Url) { UseShellExecute = true }); }
-            catch { caption.Text="Click Copy link and paste it into your browser."; }
+        select.Click += (_, _) => {
+            using var picker = new AppPicker();
+            if (picker.ShowDialog(this) == DialogResult.OK && picker.Selected is AppSource app)
+                StartSource(app);
         };
-        copy.Click += (_, _) => {
-            try { Clipboard.SetText(capture.Url); caption.Text="Paste into the Firefox helper or a new browser tab."; }
-            catch { caption.Text="Clipboard busy. Try again."; }
-        };
-        var firefox = new Button { Text = "Firefox" };
-        firefox.Click += (_, _) => {
-            try {
-                var folder = Path.Combine(AppContext.BaseDirectory, "firefox");
-                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
-                if (!connected)
-                    caption.Text = "In Firefox, open about:debugging → This Firefox → Load Temporary Add-on. Select manifest.json, then use Copy link.";
-            }
-            catch { caption.Text = "Could not open the Firefox helper folder."; }
-        };
-        foreach (var btn in new[] { share, firefox, copy, a, b, clear, toggle, pause }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
+        stop.Click += (_, _) => StopSource();
+        foreach (var btn in new[] { select, stop, pause, a, b, clear, toggle }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
         context.Result = Review; context.State = x => state = x;
         var tips = new ToolTip(); tips.SetToolTip(a, "Use the last 3 seconds of clear speech for A"); tips.SetToolTip(b, "Use the last 3 seconds of clear speech for B");
         Controls.Add(caption); Controls.Add(history); Controls.Add(panel);
-        FormClosing += (_, _) => { ended = true; capture.Stop(); context.Dispose(); };
+        FormClosing += (_, _) => { ended = true; capture?.Cancel(); context.Dispose(); };
+        StopSource();
         Shown += (_, _) => Task.Run(Run);
     }
     void ShowLine(string line, string status, int id, bool next = false, int speaker = -1, int num = -1)
@@ -106,7 +135,7 @@ class Live : Form
         {
             if (id == epoch)
             {
-                Text = "Mandarin → English   •   Shared tab   •   " + status + " • Context " + (enabled ? state : "off");
+                Text = "Translator • " + sourceName + " • " + audioStatus + " • " + status + " • Context " + (enabled ? state : "off");
                 if (next && caption.Tag != null) { history.Tag = caption.Tag; history.Text = caption.Text; history.ForeColor = caption.ForeColor; }
                 caption.ForeColor = speaker == 0 ? Color.FromArgb(102, 224, 255) : speaker == 1 ? Color.FromArgb(255, 202, 102) : Color.White;
                 if (speaker >= 0) line = (speaker == 0 ? "A   " : "B   ") + line;
@@ -114,12 +143,12 @@ class Live : Form
             }
         });
     }
-    void Input(short[] b)
+    void Input(short[] b, CancellationTokenSource session)
     {
         int n = b.Length;
         lock (samples)
         {
-            if (paused || ended || !connected) return;
+            if (capture != session || paused || ended || !connected) return;
             double power = 0;
             foreach (short x in b) { float y = x / 32768f; power += y * y; samples.Add(y); recent.Add(y); }
             if (recent.Count > 48000) recent.RemoveRange(0, recent.Count - 48000);
@@ -134,9 +163,6 @@ class Live : Form
     {
         try
         {
-            await capture.Start(Input, ChangeSource);
-            if (ended) { capture.Stop(); return; }
-            ChangeSource(false);
             using var voices = new Voices();
             using var f = WhisperFactory.FromPath(Models.PathFor("large.bin"));
             WhisperProcessorBuilder Settings() => f.CreateBuilder().WithLanguage("zh").WithTranslate().WithThreads(6).WithNoContext().WithSingleSegment().WithTemperature(0).WithTemperatureInc(0).WithMaxTokensPerSegment(60).WithAudioContextSize(512);
@@ -152,20 +178,20 @@ class Live : Form
             {
                 await Task.Delay(50);
                 float[] data; int id, tail, cg; bool final;
-                int k; float[] example;
-                lock (samples) { k = learn; example = clip; learn = -1; clip = null; }
+                int k, learnEpoch; float[] example;
+                lock (samples) { learnEpoch = epoch; k = learn; example = clip; learn = -1; clip = null; }
                 if (k >= 0)
                 {
                     bool ok = example.Length >= 44000 && example.Max(x => Math.Abs(x)) > .005 && voices.Learn(example, k);
                     if (ok) { current = -1; next = true; previousLine = null; contextGen++; }
-                    BeginInvoke(() => { var key = k == 0 ? "A" : "B"; (k == 0 ? a : b).Text = ok ? key + " locked" : "Retry " + key; });
+                    BeginInvoke(() => { if (learnEpoch != epoch) return; var key = k == 0 ? "A" : "B"; (k == 0 ? a : b).Text = ok ? key + " locked" : "Retry " + key; });
                 }
                 lock (samples)
                 {
+                    if (gen != reset) { voices.Clear(); gen = reset; }
                     if (paused || !connected) continue;
                     id = epoch; cg = contextGen;
                     if (lastEpoch != id) { current = -1; next = false; previousLine = null; lastEpoch = id; }
-                    if (gen != reset) { voices.Clear(); gen = reset; }
                     tail = silence;
                     int speech = samples.Count - silence;
                     final = (speech >= 8200 && silence >= 6400) || samples.Count >= 120000;
@@ -186,7 +212,7 @@ class Live : Form
                         if (score < lowest) { cut = i; lowest = score; }
                     }
                     if (!final) lock (samples) { if (epoch == id && samples.Count >= cut) samples.RemoveRange(0, cut); }
-                    if (enabled && previousLine != null && !next) context.Add(cg, num, previousVoice, previousLine, previousData);
+                    if (id == epoch && enabled && previousLine != null && !next) context.Add(cg, num, previousVoice, previousLine, previousData);
                     previousLine = null;
                     data = data[cut..]; next = true;
                 }

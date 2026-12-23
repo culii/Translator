@@ -28,8 +28,6 @@ jobs:
           $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:REQUESTED } else { $env:GITHUB_REF_NAME -creplace '^v','' }
           if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Use a three-part release version' }
           "VERSION=$version" >> $env:GITHUB_ENV
-          node packaging/check.cjs
-          if ($LASTEXITCODE) { throw 'Picker checks failed' }
           ./packaging/build.ps1 -Version $version
           ./packaging/smoke.ps1
       - name: Publish installer and checksum

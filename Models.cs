@@ -51,7 +51,7 @@ sealed class Models : Form
             new Label {Text = "Download local AI models", Bounds = new(22, 17, 490, 34), Font = new Font("Segoe UI", 15, FontStyle.Bold)},
             new Label {Text = "The first setup needs 7.2 GB from GitHub and Hugging Face.\nUpdates reuse verified files. Audio stays on this PC.", Bounds = new(24, 48, 492, 44)},
             status, progress, start, cancel });
-        status.Text = "After setup, click Share tab to choose your audio source.";
+        status.Text = "After setup, click Select application to choose an audio source.";
         cancel.Click += (_, _) => Close();
         FormClosing += (_, e) => { if (running) { e.Cancel = true; stop.Cancel(); status.Text = "Stopping download…"; } };
         start.Click += async (_, _) =>
