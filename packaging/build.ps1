@@ -5,6 +5,7 @@ $root = (Get-Location).Path
 $stage = New-Item -ItemType Directory -Path ("deps/stage-" + [guid]::NewGuid().ToString('N')) -Force
 Copy-Item Live.csproj,Live.cs,Voices.cs,TabCapture.cs,ContextEngine.cs,Models.cs,models.txt,share.html,audio.js,setup.ps1 $stage
 New-Item -ItemType Directory "$stage/deps","$stage/packaging" | Out-Null
+Copy-Item firefox "$stage/firefox" -Recurse
 Copy-Item packaging/installer.wxs "$stage/packaging"
 foreach ($zip in 'sherpa.zip','ll.zip') { if (Test-Path "deps/$zip") { Copy-Item "deps/$zip" "$stage/deps" } }
 try {

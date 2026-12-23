@@ -30,7 +30,12 @@ sealed class TabCapture
         foreach (string file in new[]{"share.html","audio.js"})
             app.MapGet(file=="share.html"?"/":"/audio.js", () => Results.Stream(typeof(TabCapture).Assembly.GetManifestResourceStream(file), file=="share.html"?"text/html; charset=utf-8":"text/javascript"));
         app.MapGet("/stream/"+secret, async (HttpContext ctx) => {
-            if (!ctx.WebSockets.IsWebSocketRequest || ctx.Request.Headers.Origin.ToString() != "http://" + ctx.Request.Host.Value)
+            // Both clients must also present the random capability in this route.
+            string origin = ctx.Request.Headers.Origin.ToString();
+            const string scheme = "moz-extension://";
+            bool firefox = origin.StartsWith(scheme, StringComparison.Ordinal) &&
+                Guid.TryParseExact(origin[scheme.Length..], "D", out _);
+            if (!ctx.WebSockets.IsWebSocketRequest || (!firefox && origin != "http://" + ctx.Request.Host.Value))
             { ctx.Response.StatusCode = 403; return; }
             if (Interlocked.Exchange(ref active, 1) != 0) { ctx.Response.StatusCode = 409; return; }
             try

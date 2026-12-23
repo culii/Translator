@@ -9,7 +9,7 @@ small{color:#74def3;letter-spacing:2px;font-weight:bold}h1{line-height:1.13;marg
 <ol><li>Play the Mandarin audio in another tab of this browser.</li><li>Click below, select the <strong>tab</strong> and turn on <strong>Share tab audio</strong>.</li><li>Leave this page open. Return to the stream to watch with captions.</li></ol>
 <button id="choose">Choose tab</button> <button id="stop" hidden>Stop sharing</button>
 <p id="message" role="status"></p>
-<footer>Only audio from the shared tab goes to the local app. The browser asks to share video too. This page never reads video frames. If tab audio is unavailable, open this same link in Chrome or Edge on this PC.</footer></main>
+<footer>Only audio from the shared tab goes to the local app. The browser asks to share video too. This page never reads video frames. Using Firefox? Click Firefox in the desktop app for its player helper. Follow the Firefox instructions in the README.</footer></main>
 <script>
 const choose=document.querySelector('#choose'),stopButton=document.querySelector('#stop'),message=document.querySelector('#message');
 let session;
@@ -28,7 +28,7 @@ choose.onclick=async()=>{
     s.ctx.resume();
     s.media=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser'},audio:true,systemAudio:'exclude',selfBrowserSurface:'exclude',surfaceSwitching:'exclude'});
     const video=s.media.getVideoTracks()[0],audio=s.media.getAudioTracks()[0];
-    if(video?.getSettings().displaySurface!=='browser'||!audio)return stop('No tab audio received. Select a browser tab with audio enabled. Try Chrome or Edge if that option is missing.');
+    if(video?.getSettings().displaySurface!=='browser'||!audio)return stop('No tab audio received. Select a browser tab with audio enabled. In Firefox, use the desktop app’s Firefox helper.');
     video.enabled=false;
     for(const t of s.media.getTracks())t.onended=()=>{if(session===s)stop('Sharing ended.')};
     await s.ctx.audioWorklet.addModule('/audio.js');

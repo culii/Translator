@@ -19,7 +19,7 @@ class Live : Form
         if (!ended) BeginInvoke(() => {
             a.Text="Learn A"; b.Text="Learn B"; history.Text=""; caption.Tag=null;
             caption.ForeColor=Color.White;
-            caption.Text=paused?"Paused":on?"Listening to shared tab…":"Click Share tab, or copy the link to another browser.";
+            caption.Text=paused?"Paused":on?"Listening to shared tab…":"Choose Share tab or Firefox to start.";
             Text=on?"Translator • Tab connected":"Translator • Waiting for tab";
             share.Enabled=copy.Enabled=!on;
         });
@@ -64,12 +64,12 @@ class Live : Form
     {
         Text = "Translator • Mandarin to English"; BackColor = Color.FromArgb(16, 20, 27); ForeColor = Color.White; Opacity = .95; TopMost = true;
         var r = Screen.PrimaryScreen.WorkingArea;
-        Bounds = new Rectangle(r.Left + r.Width / 7, r.Bottom - 302, r.Width * 5 / 7, 264);
-        MinimumSize = new Size(510, 248);
+        Bounds = new Rectangle(r.Left + r.Width / 7, r.Bottom - 334, r.Width * 5 / 7, 296);
+        MinimumSize = new Size(510, 285);
         var pause = new Button { Text = "Pause", Dock = DockStyle.Right, Width = 74, FlatStyle = FlatStyle.Flat };
         pause.Click += (_, _) => { lock (samples) { paused = !paused; caption.Tag = null; epoch++; contextGen++; learn = -1; recent.Clear(); samples.Clear(); silence = 0; pause.Text = paused ? "Resume" : "Pause"; history.Text = ""; caption.Text = paused ? "Paused" : "Listening..."; } };
-        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 110, RowCount = 7, ColumnCount = 1 };
-        for (int j = 0; j < 7; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 7));
+        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 110, RowCount = 8, ColumnCount = 1 };
+        for (int j = 0; j < 8; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 8));
         var clear = new Button { Text = "Reset voices", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat };
         clear.Click += (_, _) => { lock (samples) { epoch++; reset++; contextGen++; a.Text = "Learn A"; b.Text = "Learn B"; learn = -1; recent.Clear(); samples.Clear(); silence = 0; caption.Tag = null; history.Text = ""; caption.ForeColor = Color.White; caption.Text = paused ? "Paused" : "Learning voices..."; } };
         a.Click += (_, _) => Learn(0); b.Click += (_, _) => Learn(1);
@@ -80,10 +80,20 @@ class Live : Form
             catch { caption.Text="Click Copy link and paste it into your browser."; }
         };
         copy.Click += (_, _) => {
-            try { Clipboard.SetText(capture.Url); caption.Text="Paste the link in the browser playing your stream."; }
+            try { Clipboard.SetText(capture.Url); caption.Text="Paste into the Firefox helper or a new browser tab."; }
             catch { caption.Text="Clipboard busy. Try again."; }
         };
-        foreach (var btn in new[] { share, copy, a, b, clear, toggle, pause }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
+        var firefox = new Button { Text = "Firefox" };
+        firefox.Click += (_, _) => {
+            try {
+                var folder = Path.Combine(AppContext.BaseDirectory, "firefox");
+                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+                if (!connected)
+                    caption.Text = "In Firefox, open about:debugging → This Firefox → Load Temporary Add-on. Select manifest.json, then use Copy link.";
+            }
+            catch { caption.Text = "Could not open the Firefox helper folder."; }
+        };
+        foreach (var btn in new[] { share, firefox, copy, a, b, clear, toggle, pause }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
         context.Result = Review; context.State = x => state = x;
         var tips = new ToolTip(); tips.SetToolTip(a, "Use the last 3 seconds of clear speech for A"); tips.SetToolTip(b, "Use the last 3 seconds of clear speech for B");
         Controls.Add(caption); Controls.Add(history); Controls.Add(panel);

@@ -9,7 +9,7 @@ function Invoke-InstallerTest($operation) {
 }
 Invoke-InstallerTest '/i'
 try {
-    foreach ($name in 'Translator.exe','engine/llama-server.exe','coreclr.dll','sherpa-onnx-c-api.dll','runtimes/vulkan/win-x64/whisper.dll','Microsoft.AspNetCore.Server.Kestrel.Core.dll') {
+    foreach ($name in 'Translator.exe','firefox/manifest.json','firefox/player.js','firefox/background.js','firefox/popup.html','firefox/popup.js','engine/llama-server.exe','coreclr.dll','sherpa-onnx-c-api.dll','runtimes/vulkan/win-x64/whisper.dll','Microsoft.AspNetCore.Server.Kestrel.Core.dll') {
         if (!(Test-Path (Join-Path $folder $name))) { throw "Missing $name" }
     }
     if (!(Test-Path $shortcut)) { throw 'Missing Start shortcut' }
