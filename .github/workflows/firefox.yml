@@ -17,4 +17,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install selenium==4.34.2 websockets==15.0.1
-      - run: python packaging/firefox_test.py
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          python packaging/firefox_test.py

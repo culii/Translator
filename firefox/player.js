@@ -42,12 +42,16 @@
           source=ctx.createMediaStreamSource(new MediaStream([track]));
           processor=ctx.createScriptProcessor(2048,1,1);
           let phase=0,sum=0,count=0,lastSound=Date.now();
-          processor.onaudioprocess=e=>{
+          let frames=0;
+          processor.addEventListener("audioprocess",e=>{
             if(closed)return;
+            try {
+            frames++;
             const input=e.inputBuffer.getChannelData(0);
             const pcm=new Int16Array(Math.ceil(input.length*16000/ctx.sampleRate)+1);
             let n=0,peak=0;
-            for(const value of input){
+            for(let i=0;i<input.length;i++){
+              const value=input[i];
               sum+=value;count++;phase+=16000;peak=Math.max(peak,Math.abs(value));
               if(phase>=ctx.sampleRate){
                 phase-=ctx.sampleRate;
@@ -56,9 +60,14 @@
               }
             }
             if(peak>0.0001)lastSound=Date.now();
-            if(n)port.postMessage(pcm.slice(0,n).buffer);
-          };
+            if(n)port.postMessage({samples:Array.from(pcm.subarray(0,n))});
+            }catch(err){fail(err.message)}
+          });
           source.connect(processor);processor.connect(ctx.destination);
+          port.postMessage({status:"Preparing player audio…"});
+          setTimeout(()=>{
+            if(!closed&&!frames)port.postMessage({status:"No audio frames ("+ctx.state+"). Click play on the video and try again."});
+          },2500);
           timer=setInterval(()=>{
             if(!player.isConnected)return stop();
             if(player.paused)lastSound=Date.now();

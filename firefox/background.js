@@ -24,9 +24,11 @@ browser.runtime.onMessage.addListener(async (msg, sender)=>{
     const port=s.port=browser.tabs.connect(msg.tabId,{name:"translator-audio",frameId:0});
     port.onDisconnect.addListener(()=>finish(s,"Player disconnected."));
     port.onMessage.addListener(data=>{
-      if (data instanceof ArrayBuffer) {
-        if(socket.readyState===1 && socket.bufferedAmount<16000) socket.send(data);
-      } else if (data.error) finish(s,data.error);
+      if (Array.isArray(data.samples)) {
+        message="Sharing player audio. Stop here before choosing another.";
+        if(socket.readyState===1 && socket.bufferedAmount<16000) socket.send(new Int16Array(data.samples));
+      } else if (data.status) message=data.status;
+      else if (data.error) finish(s,data.error);
     });
     port.postMessage({index:msg.index});
     link=msg.link;
