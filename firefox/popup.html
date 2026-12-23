@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Translator</title>
+<style>
+body{width:310px;padding:18px;margin:0;background:#10141b;color:#f1f6ff;font:15px/1.45 system-ui}
+h1{font-size:21px;margin:0}p{margin:10px 0}button,input,select{font:inherit;padding:9px;border-radius:7px;border:none;width:100%;box-sizing:border-box;margin:4px 0 10px}button{background:#74def3;font-weight:bold;cursor:pointer}#status{color:#ffd08a;white-space:pre-wrap}label{display:block}
+</style>
+<h1>Translator</h1><p id="status" role="status"></p>
+<form hidden>
+<label>Desktop app → Copy link<input id="url" autocomplete="off" type="password" placeholder="Paste the session link" required></label>
+<label>Playing in this tab<select id="player"></select></label>
+<button>Share this player</button>
+</form>
+<button id="stop" hidden>Stop sharing</button>
+<script src="popup.js"></script></html>
