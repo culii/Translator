@@ -1,0 +1,17 @@
+/deps/
+/dist/
+/obj/
+/bin/
+.vs/
+*.user
+*.log
+*.wav
+*.mp3
+*.bin
+*.gguf
+*.onnx
+*.dll
+*.exe
+*.pdb
+*.zip
+.env*
