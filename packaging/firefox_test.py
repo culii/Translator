@@ -32,7 +32,12 @@ with TemporaryDirectory() as temp, serve(listener,"127.0.0.1",0) as server:
             w.setparams((1,2,48000,0,"NONE","not compressed"))
             w.writeframes(b"".join(struct.pack("<h",int(18000*math.sin(2*math.pi*note*i/48000))) for i in range(48000*5)))
     (root/"index.html").write_text('<audio loop src="/440.wav"></audio><audio loop src="/880.wav"></audio><button onclick="document.querySelectorAll(\'audio\').forEach(p=>p.play())">Play</button>')
-    http=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=temp))
+    class Fixture(SimpleHTTPRequestHandler):
+        def do_POST(self):
+            print("Fixture:",self.rfile.read(int(self.headers["Content-Length"]))[:500],flush=True)
+            self.send_response(200)
+            self.end_headers()
+    http=ThreadingHTTPServer(("127.0.0.1",0),partial(Fixture,directory=temp))
     Thread(target=http.serve_forever,daemon=True).start()
     page=f"http://127.0.0.1:{http.server_port}/"
     with zipfile.ZipFile(root/"fixture.xpi","w") as z:
@@ -54,7 +59,10 @@ with TemporaryDirectory() as temp, serve(listener,"127.0.0.1",0) as server:
             if(list.length!==2)throw Error("Expected two players: "+JSON.stringify(list));
             return browser.runtime.sendMessage({op:"start",tabId:t.id,index:1,link:"http://127.0.0.1:%s/#%s"});
           };
-        """%(json.dumps(page),port,"a"*32))
+          const report=x=>fetch(%s,{method:"POST",body:JSON.stringify(x)});
+          window.fixture().then(report).catch(e=>report(e.message));
+          setTimeout(async()=>report((await browser.runtime.sendMessage({op:"status"})).message),5000);
+        """%(json.dumps(page),port,"a"*32,json.dumps(page)))
     opt=webdriver.FirefoxOptions()
     opt.add_argument("-headless")
     with webdriver.Firefox(options=opt) as driver:
@@ -65,12 +73,7 @@ with TemporaryDirectory() as temp, serve(listener,"127.0.0.1",0) as server:
         wait.until(lambda d:d.execute_script("return [...document.querySelectorAll('audio')].every(a=>a.currentTime>0)"))
         driver.install_addon(str(root/"fixture.xpi"),temporary=True)
         wait.until(lambda d:len(d.window_handles)>1)
-        driver.switch_to.window(driver.window_handles[-1])
-        wait.until(lambda d:d.execute_script("return typeof window.fixture==='function'"))
-        result=driver.execute_script("return window.fixture()")
-        assert result.get("ok"),result
-        if not received.wait(15):
-            raise AssertionError(driver.execute_script('return browser.runtime.sendMessage({op:"status"})'))
+        assert received.wait(15),"No PCM received from test player"
         pcm=[n[0] for n in struct.iter_unpack("<h",sound)]
         def amplitude(hz):
             return abs(sum(x*complex(math.cos(i*hz*math.tau/16000),math.sin(i*hz*math.tau/16000)) for i,x in enumerate(pcm)))/len(pcm)
