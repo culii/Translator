@@ -43,7 +43,7 @@ sealed class VoiceBank
         {
             var p = profiles[i];
             float fixedScore = Dot(x, p.Anchor);
-            float score = .55f * fixedScore + .45f * Dot(x, p.Average);
+            float score = .38f * fixedScore + .62f * Dot(x, p.Average);
             if (score > top) { second = top; top = score; slot = i; anchor = fixedScore; }
             else second = Math.Max(second, score);
         }
@@ -69,7 +69,7 @@ sealed class VoiceBank
             if (m.anchor > .47f && m.score > .52f && m.gap > .19f)
             {
                 var profile = profiles[match];
-                var adapted = Blend(profile.Average, x, .06f);
+                var adapted = Blend(profile.Average, x, .12f);
                 if (Dot(adapted, profile.Anchor) > .83f)
                     profiles[match] = profile with { Average = adapted };
             }
@@ -119,94 +119,69 @@ sealed class VoiceEncoder : IDisposable
 
 sealed class Voices : IDisposable
 {
-    public record Check(int Epoch, int Line, int Revision, int Original, long End, float[] Vector, float[] Audio);
-    public record Result(Check Input, int Speaker, int Earlier, int Count);
+    public record Check(int Epoch, long End, float[] Audio, bool Learn = true);
+    public record Result(int Epoch, long End, int Speaker, int Count);
     readonly VoiceBank bank = new();
-    readonly VoiceEncoder fast = new(2);
-    readonly VoiceEncoder verifier = new(1);
-    readonly VoiceActivityDetector vad;
-    readonly Channel<Check> queue = Channel.CreateBounded<Check>(new BoundedChannelOptions(2) {
-        SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
+    readonly VoiceEncoder encoder = new(2);
+    readonly Channel<Check> queue = Channel.CreateBounded<Check>(new BoundedChannelOptions(1) {
+        SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
     readonly Task worker;
-    readonly Action<Result> publish;
-    int epoch;
+    volatile Result latest;
+    int epoch, previous = -1;
     bool closed;
-
-    public Voices(Action<Result> publish)
-    {
-        this.publish = publish;
-        var config = new VadModelConfig { SampleRate = 16000, NumThreads = 1, Provider = "cpu" };
-        config.SileroVad.Model = Models.PathFor("silero.onnx");
-        config.SileroVad.WindowSize = 512;
-        config.SileroVad.Threshold = .5f;
-        config.SileroVad.MinSpeechDuration = .22f;
-        config.SileroVad.MinSilenceDuration = .12f;
-        config.SileroVad.MaxSpeechDuration = 5;
-        vad = new VoiceActivityDetector(config, 6);
-        worker = Task.Run(VerifyLoop);
-    }
-
+    public Voices() => worker = Task.Run(VerifyLoop);
     public void BeginEpoch(int id, bool clear)
     {
-        lock (bank) { epoch = id; if (clear) bank.Clear(); }
-    }
-    public (int speaker, float[] vector) Match(float[] audio, int current)
-    {
-        if (audio.Length < 10500) return (-1, null);
-        var x = fast.Encode(audio);
-        lock (bank) return (bank.Identify(x, current), x);
+        lock (bank) { epoch = id; previous = -1; latest = null; if (clear) bank.Clear(); }
     }
     public void Submit(Check check) => queue.Writer.TryWrite(check);
-
-    bool Speech(float[] audio)
+    public Result Read(int id, long end, long start)
     {
-        vad.Reset();
-        for (int i = 0; i + 512 <= audio.Length; i += 512) vad.AcceptWaveform(audio[i..(i+512)]);
-        vad.Flush();
-        int speech = 0;
-        while (!vad.IsEmpty()) { speech += vad.Front().Samples.Length; vad.Pop(); }
-        return speech >= audio.Length * .48f;
+        var r = latest;
+        return r != null && r.Epoch == id && r.End > start + 6500 && end - r.End < 12800
+            && r.End - end < 6200 ? r : null;
     }
 
-    // This runs after showing the draft. No second embedding or VAD on the caption path.
+    public volatile int Milliseconds;
     public Result Verify(Check job)
     {
         var audio = job.Audio;
-        if (job.Vector == null || audio.Length < 16640 || !Speech(audio)) return null;
-        int end = audio.Length;
-        int window = Math.Min(23200, end);
-        var first = verifier.Encode(audio[(end-window)..(end-window/2)]);
-        var last = verifier.Encode(audio[(end-window/2)..end]);
-        if (first == null || last == null) return null;
-        float agreement = VoiceBank.Dot(first,last);
-        var longer = end > 26500 ? verifier.Encode(audio) : null;
+        int n = audio.Length;
+        if (n < 11200) return null;
+        var recent = audio[Math.Max(0,n-24000)..];
+        var x = encoder.Encode(recent);
+        if (x == null) return null;
+        var first = n >= 17000 ? encoder.Encode(recent[..(recent.Length/2)]) : null;
+        var last = n >= 17000 ? encoder.Encode(recent[(recent.Length/2)..]) : null;
+        float agreement = first == null || last == null ? 0 : VoiceBank.Dot(first,last);
+        var longer = n > 28800 ? encoder.Encode(audio) : null;
         lock (bank)
         {
             if (closed || epoch != job.Epoch) return null;
+            if (latest == null || job.End - latest.End > 16000) previous = -1;
             int left = bank.Identify(first), right = bank.Identify(last);
+            int full = bank.Identify(x, previous), extended = bank.Identify(longer);
             bool conflict = left >= 0 && right >= 0 && left != right;
-            if (conflict) return new(job, -1, -1, bank.Count);
-            int full = bank.Identify(job.Vector);
-            int extended = bank.Identify(longer);
-            int earlier = -1;
             bool consistent = (left < 0 || left == full) && (right < 0 || right == full)
                 && (extended < 0 || extended == full);
-            if (agreement >= .18f && consistent)
-                (full, earlier) = bank.Observe(job.Vector, job.End, job.Line);
+            if (conflict) full = -1;
+            else if (job.Learn && agreement >= .19f && consistent)
+                full = bank.Observe(x, job.End, 0).slot;
             else if (extended >= 0 && (left == extended || right == extended) && agreement > .12f)
                 full = extended;
-            else if (!consistent || agreement < .05f) full = -1;
-            return new(job, full, earlier, bank.Count);
+            else if (right != full && (!consistent || (first != null && agreement < .05f))) full = -1;
+            if (full >= 0) previous = full;
+            return latest = new(epoch, job.End, full, bank.Count);
         }
     }
-
     async Task VerifyLoop()
     {
         await foreach (var job in queue.Reader.ReadAllAsync())
         {
             lock (bank) { if (closed) return; if (epoch != job.Epoch) continue; }
-            var result = Verify(job);
-            if (result != null) publish(result);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            Verify(job);
+            Milliseconds = (int)timer.ElapsedMilliseconds;
         }
     }
     public void Dispose()
@@ -214,6 +189,6 @@ sealed class Voices : IDisposable
         lock (bank) closed = true;
         queue.Writer.TryComplete();
         worker.GetAwaiter().GetResult();
-        vad.Dispose(); verifier.Dispose(); fast.Dispose();
+        encoder.Dispose();
     }
 }

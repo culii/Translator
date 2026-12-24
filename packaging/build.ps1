@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force deps | Out-Null
 if ((Get-Item deps).LinkType) { throw 'Use a local deps directory for packaging.' }
 $stage = New-Item -ItemType Directory -Path $stagePath
 try {
-    Copy-Item Live.csproj,Live.cs,Voices.cs,AppSource.cs,ContextEngine.cs,Models.cs,models.txt,build-audio.ps1,audio.cpp,setup.ps1 $stage
+    Copy-Item Translator.ico,Live.csproj,Live.cs,Overlay.cs,Updates.cs,SpeechFront.cs,Voices.cs,AppSource.cs,ContextEngine.cs,Models.cs,models.txt,build-audio.ps1,audio.cpp,setup.ps1 $stage
     New-Item -ItemType Directory "$stage/deps","$stage/packaging" | Out-Null
     Copy-Item packaging/installer.wxs "$stage/packaging"
     foreach ($zip in 'sherpa.zip','ll.zip') { if (Test-Path "deps/$zip") { Copy-Item "deps/$zip" "$stage/deps" } }

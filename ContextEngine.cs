@@ -9,7 +9,7 @@ using Whisper.net;
 class ContextEngine : IDisposable
 {
     record Job(int Epoch, int Num, int Voice, string Draft, float[] Audio);
-    readonly Channel<Job> jobs = Channel.CreateBounded<Job>(new BoundedChannelOptions(2) { FullMode = BoundedChannelFullMode.DropOldest });
+    readonly Channel<Job> jobs = Channel.CreateBounded<Job>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
     readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(6) };
     Process server;
     readonly string root = AppContext.BaseDirectory;
@@ -76,6 +76,7 @@ class ContextEngine : IDisposable
                     State?.Invoke("ready");
                 }
                 catch (Exception) { State?.Invoke("retry"); }
+                text = Subtitles.Dialogue(text);
                 history.Enqueue(speaker + " " + zh.Trim() + " / " + (text == "" ? j.Draft : text));
                 if (history.Count > 4) history.Dequeue();
                 Result?.Invoke(j.Epoch, j.Num, text, watch.ElapsedMilliseconds);

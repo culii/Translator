@@ -1,5 +1,7 @@
-**Four automatic speaker colours.** Translator learns up to four voices from the selected Windows application. A is cyan, B gold, C mint and D lavender. White means the match is uncertain. Background checks can correct recent labels. Use **Reset voices** between conversations. No voice profiles are saved to disk.
+**Live English captions for Mandarin and English.** Choose your mode in **…**. The new borderless overlay has a lighter adjustable backdrop and hides its toolbar during playback. Hover for controls. Optional diagnostics are off by default.
 
-The context model now aims to preserve explicit language. Revisions with masking or missing detected profanity leave the draft in place. Translation and speaker recognition can still make mistakes.
+- Choose an app with **Select source**. Translator remembers it and reconnects on startup if there is one match.
+- Four speaker colours now use background matching, streaming noise reduction and speech detection. Music and chatter can appear during pauses. Overlapping voices can still cause mistakes.
+- Check GitHub automatically at startup or choose **Check for updates**. Installation requires confirmation.
 
-Close Translator and run **Translator-win-x64.msi** on Windows 11 x64. The unsigned installer includes the speech detector and reuses verified models. A new installation downloads about 7.2 GB on first launch. See the [guide](https://github.com/culii/Translator#read-the-captions).
+**Upgrading from v1.3 or earlier?** Close Translator and run **Translator-win-x64.msi** once. The Windows x64 installer is unsigned. On first launch, click **Download** for about 16 MB of new audio models. Existing verified models are reused. New installations need about 7.2 GB. See the [guide](https://github.com/culii/Translator#read-the-captions).

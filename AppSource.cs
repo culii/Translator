@@ -93,59 +93,88 @@ sealed record AppSource(int Pid, long Started, string Name, string Title, string
 
 sealed class AppPicker : Form
 {
-    readonly TextBox search = new(){PlaceholderText="Search by app or window title",Dock=DockStyle.Fill};
-    readonly ListView list = new(){View=View.Details,FullRowSelect=true,HideSelection=false,MultiSelect=false,Dock=DockStyle.Fill};
-    readonly Button choose = new(){Text="Select",Enabled=false,Width=94,Height=32};
-    readonly Button refresh = new(){Text="Refresh",Width=94,Height=32};
+    static readonly Color Ink=Color.FromArgb(16,22,32), Surface=Color.FromArgb(27,36,50),
+        Accent=Color.FromArgb(109,226,248), Muted=Color.FromArgb(164,182,202);
+    readonly TextBox search = new(){PlaceholderText="Search apps, windows or process IDs",Dock=DockStyle.Fill,
+        BorderStyle=BorderStyle.None,BackColor=Surface,ForeColor=Color.White};
+    readonly ListBox list = new(){DrawMode=DrawMode.OwnerDrawFixed,IntegralHeight=false,
+        Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,BackColor=Ink,ForeColor=Color.White};
+    readonly Label summary = new(){ForeColor=Muted,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft};
+    readonly Button choose = new(){Text="Select source",Enabled=false};
+    readonly Button refresh = new(){Text="Refresh"};
     AppSource[] apps=Array.Empty<AppSource>();
-    public AppSource Selected { get; private set; }
+    public AppSource Selected => list.SelectedItem as AppSource;
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint handle,int attr,ref int value,int length);
     public AppPicker()
     {
-        Text="Select application";
-        StartPosition=FormStartPosition.CenterParent;
+        Text="Translator";
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        TopMost=true;
         Font=new Font("Segoe UI",10);
-        ClientSize=new Size(740,430);
-        MinimumSize=new Size(530,340);
+        BackColor=Ink; ForeColor=Color.White;
+        ClientSize=new Size(650,510);
+        MinimumSize=new Size(490,385);
         MinimizeBox=false;
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(12)};
-        foreach(var size in new[]{36,0,36,40})layout.RowStyles.Add(new RowStyle(size==0?SizeType.Percent:SizeType.Absolute,size==0?100:size));
-        list.Columns.Add("Application",155);
-        list.Columns.Add("Audio",86);
-        list.Columns.Add("Window",374);
-        list.Columns.Add("PID",72);
-        list.Resize+=(_,_)=>list.Columns[2].Width=Math.Max(145,list.ClientSize.Width-337);
-        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};
-        var cancel=new Button{Text="Cancel",Width=94,Height=32,DialogResult=DialogResult.Cancel};
-        buttons.Controls.AddRange(new Control[]{choose,cancel,refresh});
-        layout.Controls.Add(search);layout.Controls.Add(list);
-        layout.Controls.Add(new Label{Text="All audible streams in the selected app can be translated, including other tabs.",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft});
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(22,12,22,14)};
+        foreach(var size in new[]{42,32,52,0,34,46})
+            layout.RowStyles.Add(new RowStyle(size==0?SizeType.Percent:SizeType.Absolute,size==0?100:size));
+        layout.Controls.Add(new Label{Text="Select audio source",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,
+            Font=new Font("Segoe UI",17,FontStyle.Bold)});
+        layout.Controls.Add(new Label{Text="Includes all audible tabs or windows in the selected app.",Dock=DockStyle.Fill,ForeColor=Muted});
+        var box=new Panel{Dock=DockStyle.Fill,BackColor=Surface,Padding=new Padding(13,10,10,8),Margin=new Padding(3,0,3,12)};
+        box.Controls.Add(search); layout.Controls.Add(box);
+        list.ItemHeight=56;
+        list.DrawItem+=(_,e)=>{
+            if(e.Index<0 || e.Index>=list.Items.Count)return;
+            var app=(AppSource)list.Items[e.Index];
+            bool selected=(e.State&DrawItemState.Selected)!=0;
+            var r=e.Bounds;
+            using var brush=new SolidBrush(selected?Color.FromArgb(31,62,78):Ink);
+            e.Graphics.FillRectangle(brush,r);
+            if(selected) e.Graphics.FillRectangle(Brushes.Turquoise,r.X,r.Y,3,r.Height);
+            void Write(string text,int x,int y,int w,Color color) =>
+                TextRenderer.DrawText(e.Graphics,text,Font,new Rectangle(x,r.Top+y,w,r.Height/2),color,
+                    TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
+            Write(app.Name,12,1,r.Width-130,Color.White);
+            Write("PID "+app.Pid+(app.Title.Length>0?"    ·    "+app.Title:""),12,r.Height/2-2,r.Width-122,Muted);
+            Write(app.Status,r.Width-87,1,85,app.Status=="Playing"?Accent:Muted);
+        };
+        layout.Controls.Add(list);
+        layout.Controls.Add(summary);
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
+        var cancel=new Button{Text="Cancel",DialogResult=DialogResult.Cancel};
+        foreach(var btn in new[]{choose,cancel,refresh})
+        {
+            btn.Size=new(btn==choose?134:96,34);
+            btn.FlatStyle=FlatStyle.Flat; btn.FlatAppearance.BorderSize=0;
+            btn.BackColor=btn==choose?Accent:Surface; btn.ForeColor=btn==choose?Ink:Color.White;
+            buttons.Controls.Add(btn);
+        }
         layout.Controls.Add(buttons);Controls.Add(layout);
         AcceptButton=choose;CancelButton=cancel;
-        list.SelectedIndexChanged+=(_,_)=>choose.Enabled=list.SelectedItems.Count==1;
-        choose.Click+=(_,_)=>{
-            if(list.SelectedItems.Count!=1)return;
-            Selected=(AppSource)list.SelectedItems[0].Tag;
-            DialogResult=DialogResult.OK;
-        };
-        list.DoubleClick+=(_,_)=>choose.PerformClick();
+        list.SelectedIndexChanged+=(_,_)=>choose.Enabled=Selected!=null;
+        choose.Click+=(_,_)=>{ if(Selected!=null) DialogResult=DialogResult.OK; };
+        list.MouseDoubleClick+=(_,e)=>{if(list.IndexFromPoint(e.Location)>=0) choose.PerformClick();};
         search.TextChanged+=(_,_)=>Filter();
+        search.KeyDown+=(_,e)=>{ if(e.KeyCode==Keys.Down && list.Items.Count>0) {list.Focus();list.SelectedIndex=0;} };
         refresh.Click+=async(_,_)=>await Reload();
-        Shown+=async(_,_)=>await Reload();
+        Shown+=async(_,_)=>{ int dark=1; DwmSetWindowAttribute(Handle,20,ref dark,4); search.Focus(); await Reload(); };
     }
     async Task Reload()
     {
-        refresh.Enabled=false;
+        summary.Text="Looking for applications…"; refresh.Enabled=false;
         try { apps=await Task.Run(AppSource.List); if(!IsDisposed)Filter(); }
-        catch(Exception ex){ if(!IsDisposed)MessageBox.Show(this,ex.Message,"Could not list applications"); }
+        catch(Exception ex){ if(!IsDisposed)summary.Text=ex.Message; }
         finally { if(!IsDisposed)refresh.Enabled=true; }
     }
     void Filter()
     {
         list.BeginUpdate();
-        list.Items.Clear();
-        choose.Enabled=false;
+        list.Items.Clear(); choose.Enabled=false;
         foreach(var app in apps.Where(x=>(x.Name+" "+x.Title+" "+x.Pid).Contains(search.Text.Trim(),StringComparison.OrdinalIgnoreCase)))
-            list.Items.Add(new ListViewItem(new[]{app.Name,app.Status,app.Title,app.Pid.ToString()}){Tag=app});
+            list.Items.Add(app);
+        if(list.Items.Count==1) list.SelectedIndex=0;
+        summary.Text=list.Items.Count==0?"No matching apps. Try another search or refresh.":list.Items.Count+" sources    ·    Playing apps first";
         list.EndUpdate();
     }
 }

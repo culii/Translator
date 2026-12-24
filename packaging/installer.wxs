@@ -1,5 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Translator" Manufacturer="Translator" Version="$(var.Version)" UpgradeCode="49ED39AE-3E40-4C4A-A30F-2904D570051E" Scope="perUser" Language="1033">
+    <Icon Id="Translator.ico" SourceFile="..\Translator.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Translator.ico"/>
     <MajorUpgrade DowngradeErrorMessage="A newer version is already installed." Schedule="afterInstallInitialize"/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
     <StandardDirectory Id="LocalAppDataFolder">

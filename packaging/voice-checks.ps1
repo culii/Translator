@@ -26,3 +26,19 @@ if (!$ctx::LosesWording('What the fuck?', 'What the heck?') -or
     $ctx::LosesWording('What the fuck?', 'What the fuck is that?') -or
     $ctx::LosesWording('Nonsense.', 'That is bullshit.')) { throw 'Explicit language regression' }
 Write-Host 'Speaker and subtitle checks passed.'
+$lines=$assembly.GetType('Subtitles',$true)
+if ($lines::Dialogue('♪ [Background music playing] Hello!') -cne 'Hello!' -or
+    $lines::Dialogue('(music) [laughter]') -ne '' -or
+    $lines::Dialogue('I love music.') -cne 'I love music.') { throw 'Stage direction regression' }
+$updates=$assembly.GetType('Updates',$true)
+$asset=@{name='Translator-win-x64.msi';size=1024;digest='sha256:'+('a'*64)
+    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.0/Translator-win-x64.msi'}
+$release=@{tag_name='v1.4.0';draft=$false;prerelease=$false;assets=@($asset)}
+$json=$release | ConvertTo-Json -Depth 4
+if (!$updates::Parse($json,[version]'1.3.0') -or $updates::Parse($json,[version]'1.4.0.0')) {throw 'Incorrect version comparison'}
+foreach ($invalid in $json.Replace('github.com','example.org'),$json.Replace('sha256:','missing:')) {
+    $rejected=$false
+    try { $null=$updates::Parse($invalid,[version]'1.3.0') } catch { $rejected=$true }
+    if (!$rejected) {throw 'Invalid update accepted'}
+}
+Write-Host 'Update and background label checks passed.'

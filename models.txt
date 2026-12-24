@@ -2,3 +2,6 @@ voice.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recon
 large.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin 64D182B440B98D5203C4F9BD541544D84C605196C4F7B845DFA11FB23594D1E2
 medium.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin 6C14D5ADEE5F86394037B4E4E8B59F1673B6CEE10E3CF0B11BBDBEE79C156208
 context.gguf https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+dpdfnet2.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/dpdfnet2.onnx CE35D6025FC71DF0EF10D1540E1B7916837BBFE5F6896DEB744508D2CAD487A9
+scene.onnx https://huggingface.co/k2-fsa/sherpa-onnx-ced-tiny-audio-tagging-2024-04-19/resolve/efe3a5cfad74e56598d855d055006903adc00e38/model.int8.onnx 73AA22E783115F6A4AE169B36089907E07D0FD44795595EDDEA9C1BFC74CC945
+labels.csv https://huggingface.co/k2-fsa/sherpa-onnx-ced-tiny-audio-tagging-2024-04-19/resolve/efe3a5cfad74e56598d855d055006903adc00e38/class_labels_indices.csv CDD1049833C4B86127C2773AC0D14A2754B6A6D0D1798002ED5C66E699708429
