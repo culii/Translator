@@ -9,7 +9,7 @@ sealed class Scene : IDisposable
     readonly List<float> recent = new();
     int since, generation;
     readonly Task worker;
-    public record Reading(int Id, string Label, int Votes, bool Vocals);
+    public record Reading(int Id, string Label, int Votes, bool Vocals, bool Synthetic = false);
     public volatile Reading Latest;
     public Scene()
     {
@@ -21,22 +21,24 @@ sealed class Scene : IDisposable
         worker = Task.Run(async () => {
             await foreach (var (id,pcm) in queue.Reader.ReadAllAsync())
             {
-                var (label, vocals) = Detect(pcm);
+                var (label, vocals, synthetic) = Detect(pcm);
                 var last = Latest;
-                Latest = new(id, label, last?.Id == id && last.Label == label ? last.Votes + 1 : 1, vocals);
+                Latest = new(id, label, last?.Id == id && last.Label == label ? last.Votes + 1 : 1, vocals, synthetic);
             }
         });
     }
-    public (string Label, bool Vocals) Detect(float[] pcm)
+    public (string Label, bool Vocals, bool Synthetic) Detect(float[] pcm)
     {
-        if (VoiceBank.Dot(pcm,pcm) < pcm.Length * .000002f) return ("",false);
+        if (VoiceBank.Dot(pcm,pcm) < pcm.Length * .000002f) return ("",false,false);
         using var stream = model.CreateStream();
         stream.AcceptWaveform(16000,pcm);
         var events = model.Compute(stream,12);
         float Score(params int[] ids) => events.Where(e => ids.Contains(e.Index)).Select(e=>e.Prob).DefaultIfEmpty().Max();
         float dialogue = Score(0,1,2,3,4);
         float vocals = Score(27,28,32,33,34,35,36);
-        return (Classify(dialogue,Score(137),vocals,Score(68)), vocals > .07f);
+        // AudioSet 7 is speech synthesizer. Avoid treating a conversation or song as a device.
+        bool synthetic = Score(7) >= .38f && Score(4) < .16f && vocals < .16f;
+        return (Classify(dialogue,Score(137),vocals,Score(68)), vocals > .07f, synthetic);
     }
     public static string Classify(float dialogue, float music, float singing, float chatter)
     {

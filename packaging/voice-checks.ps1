@@ -35,13 +35,13 @@ if ($lines::Dialogue('♪ [Background music playing] Hello!') -cne 'Hello!' -or
     $lines::Dialogue('I love music.') -cne 'I love music.') { throw 'Stage direction regression' }
 $updates=$assembly.GetType('Updates',$true)
 $asset=@{name='Translator-win-x64.msi';size=1024;digest='sha256:'+('a'*64)
-    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.1/Translator-win-x64.msi'}
-$release=@{tag_name='v1.4.1';draft=$false;prerelease=$false;assets=@($asset)}
+    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.2/Translator-win-x64.msi'}
+$release=@{tag_name='v1.4.2';draft=$false;prerelease=$false;assets=@($asset)}
 $json=$release | ConvertTo-Json -Depth 4
-if (!$updates::Parse($json,[version]'1.4.0.0') -or $updates::Parse($json,[version]'1.4.1.0')) {throw 'Incorrect version comparison'}
+if (!$updates::Parse($json,[version]'1.4.1.0') -or $updates::Parse($json,[version]'1.4.2.0')) {throw 'Incorrect version comparison'}
 foreach ($invalid in $json.Replace('github.com','example.org'),$json.Replace('sha256:','missing:')) {
     $rejected=$false
-    try { $null=$updates::Parse($invalid,[version]'1.4.0.0') } catch { $rejected=$true }
+    try { $null=$updates::Parse($invalid,[version]'1.4.1.0') } catch { $rejected=$true }
     if (!$rejected) {throw 'Invalid update accepted'}
 }
 Write-Host 'Update and background label checks passed.'
@@ -58,3 +58,48 @@ $quiet[511]=1
 $levelled=$ctx::LevelSpeech($quiet)
 if ($levelled.Length -lt 25600 -or $levelled[0] -le .05 -or $levelled[511] -gt 1) { throw 'Speech leveling failed' }
 Write-Host 'Vocal classification and speech leveling checks passed.'
+$device=$assembly.GetType('DevicePrompts',$true)
+foreach ($phrase in 'In 300 meters, turn right.', 'In half a mile, take the exit.', 'Turn left onto Main Street.', 'At the roundabout, take the second exit.', 'Recalculating route.', 'Your destination is on the right.', 'Battery low.', '前方200米右转') {
+    $decision=$device::Check($phrase,$false,$false,$true)
+    if ($decision.Dialogue -or !$decision.Notice) {throw "Device prompt passed as dialogue: $phrase"}
+}
+foreach ($phrase in 'Should I turn right?', 'I love riding this bike.', 'The GPS says turn left.', 'Turn right.', 'We arrived at our destination.') {
+    if ($device::Check($phrase,$false,$true,$true).Dialogue -cne $phrase) {throw "Human dialogue lost: $phrase"}
+}
+if (!$device::Check('In 200',$false,$false,$false).Hold -or
+    $device::Check('Nice bike! In 200 meters, turn right.',$false,$false,$true).Dialogue -cne 'Nice bike!' -or
+    $device::AllowNotice('en',$true,$true) -or $device::AllowNotice('zh',$false,$true) -or
+    $device::AllowNotice('zh',$true,$false) -or !$device::AllowNotice('zh',$true,$true)) {throw 'Device routing failed'}
+
+$tracker=[Activator]::CreateInstance($assembly.GetType('VoiceHistory',$true))
+foreach($time in 18000,38000){$null=$tracker.Record($time,$vectors[4],$true,-1,$false)}
+$null=$tracker.Finish(0,40000,$false,$true)
+if ($tracker.Count) {throw 'Device learned as a human'}
+foreach($time in 58000,67000){$null=$tracker.Record($time,$vectors[4],$true,-1,$false)}
+if (!$tracker.Device(40000,68000)) {throw 'Repeated device voice missed'}
+$null=$tracker.Finish(40000,68000,$false,$true)
+foreach($time in 88000,108000){$null=$tracker.Record($time,$vectors[0],$true,-1,$false)}
+if ($tracker.Count -ne 0 -or $tracker.Finish(68000,109000,$true,$false) -ne 0) {throw 'Voice enrollment timing failed'}
+$tracker.Reset($false)
+if ($tracker.Count -ne 1) {throw 'Pause lost voice'}
+$null=$tracker.Record(130000,$vectors[0],$true,0,$false)
+$null=$tracker.Record(137000,[float[]]@(.37,0,0,0,.93),$false,-1,$false)
+$null=$tracker.Record(144000,$vectors[1],$false,-1,$true)
+if ($tracker.Read(138000,110000) -ne 0 -or $tracker.Read(145000,110000) -ne -1) {throw 'Voice timing or conflict failed'}
+$tracker.Reset($true)
+if ($tracker.Count) {throw 'Manual reset failed'}
+Write-Host 'Device prompts and voice stability checks passed.'
+
+$files=$assembly.GetType('ModelFiles',$true)
+$temp=[IO.Path]::GetTempFileName()
+try {
+    [IO.File]::WriteAllText($temp,'checked model')
+    $hash=(Get-FileHash $temp).Hash
+    $token=[Threading.CancellationToken]::None
+    foreach ($expected in $hash,$hash.ToLowerInvariant()) {
+        if (!$files::VerifiedAsync($temp,$expected,$token).GetAwaiter().GetResult()) {throw 'Valid model rejected'}
+    }
+    [IO.File]::WriteAllText($temp,'incomplete')
+    if ($files::VerifiedAsync($temp,$hash,$token).GetAwaiter().GetResult()) {throw 'Invalid model accepted'}
+} finally { [IO.File]::Delete($temp) }
+Write-Host 'Model verification checks passed.'

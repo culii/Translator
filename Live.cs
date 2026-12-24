@@ -17,7 +17,7 @@ partial class Live : Form
             capture?.Cancel();
             capture = null;
             connected = false;
-            paused = false;
+            paused = false; notice = "";
             epoch++; contextGen++; ambient = "";
             samples.Clear(); voiceWindow.Clear(); Array.Clear(original); silence = voiced = 0;
         }
@@ -146,10 +146,49 @@ partial class Live : Form
                 if (speaker <= -2 && (!background || !backgroundAllowed || (speaker == -3) != singing)) return;
                 if (next && caption.Tag is Subtitle last && last.Speaker >= -1) PaintLine(history, last);
                 if (speaker <= -2) backgroundAt=Environment.TickCount64;
+                if (speaker == -1 && !next && caption.Tag is Subtitle same &&
+                    same.Line == num && same.Speaker >= 0) speaker = same.Speaker;
                 PaintLine(caption, new Subtitle(num, revision, speaker, line));
                 known = Math.Max(known, speaker + 1);
                 RefreshView();
             }
+        });
+    }
+    // Caption text is available before enrollment. Keep the last draft on screen while the
+    // voice worker finishes, and only change the matching caption after validation.
+    long lastSynthetic = -1, noticeEnd;
+    string notice = "";
+    void FinishTurn(int id,long start,long end,int line,bool human,bool device,string message)
+    {
+        int who = voices.Finish(id,start,end,human,device);
+        if (ended || epoch != id || (who < 0 && message.Length == 0)) return;
+        BeginInvoke(() => {
+            if (ended || epoch != id) return;
+            if (who >= 0)
+            {
+                known = Math.Max(known,who+1);
+                foreach (var label in new[]{caption,history})
+                    if (label.Tag is Subtitle sub && sub.Line == line && sub.Speaker == -1)
+                        PaintLine(label,sub with { Speaker=who });
+            }
+            if (message.Length > 0 && backgroundAllowed && Interlocked.Read(ref lastMain) <= end)
+            {
+                notice = message;
+                noticeEnd = end;
+                backgroundAt = Environment.TickCount64;
+            }
+            RefreshView();
+        });
+    }
+    void Withdraw(int id,int number)
+    {
+        if (ended) return;
+        BeginInvoke(() => {
+            if (epoch != id || caption.Tag?.Line != number) return;
+            if (history.Tag is Subtitle previous) PaintLine(caption,previous);
+            else { caption.Text = ""; caption.Tag = null; }
+            history.Tag=null; history.Text="";
+            RefreshView();
         });
     }
     readonly Voices voices = new();
@@ -176,6 +215,7 @@ partial class Live : Form
             if (inputEpoch != id)
             {
                 sessionStart = lastMain = received; lastCheck = received; lastVoiced = lastWeak = received-40000; inputEpoch = id;
+                lastSynthetic = -1;
                 background = singing = false; voiced = 0; previewEnd = confirmedEnd = -1; voiceWindow.Clear();
             }
             int offset = (int)(received % original.Length);
@@ -187,7 +227,8 @@ partial class Live : Form
             // A familiar voice wins over the scene classifier, even over music.
             bool familiar = voices.Read(id,received,received - 32000)?.Speaker >= 0;
             bool main = speech && (familiar || (strong && detected == ""));
-            if (main) lastMain = received;
+            if (reading?.Id == id && reading.Synthetic) Interlocked.Exchange(ref lastSynthetic,received);
+            if (main) Interlocked.Exchange(ref lastMain,received);
             bool gap = !main && received - lastMain > 17600 && backgroundAllowed;
             bool song = gap && (detected == "Singing" ||
                 (detected == "Music" && (speech || reading.Vocals)));
@@ -277,6 +318,8 @@ partial class Live : Form
             int confirmations = 0;
             long detectedAt = 0;
             long pending = -1;
+            Action delayedFinish = null;
+            bool turnHadPrompt = false, turnHadHuman = false;
             while (!ended)
             {
                 if (!contextStarted && enabled) { contextStarted=true; _ = Task.Run(context.Start); }
@@ -287,10 +330,15 @@ partial class Live : Form
                 lock (samples)
                 {
                     id = epoch; cg = contextGen;
-                    if (lastEpoch != id) { current = -1; next = false; lastEpoch = id; confirmations = 0; prev = 0; }
+                    if (lastEpoch != id) {
+                        current = previousVoice = -1; next = false; lastEpoch = id; confirmations = 0; prev = 0;
+                        pending = -1; delayedFinish = null; turnHadHuman = turnHadPrompt = false;
+                    }
                     if (paused || !connected) continue;
                     if (pending >= 0 && confirmedEnd == pending)
                     {
+                        delayedFinish?.Invoke();
+                        delayedFinish = null; turnHadPrompt = turnHadHuman = false;
                         next = true; current = -1; confirmations = 0; pending = -1;
                     }
                     distant = background; lyrics = singing;
@@ -298,6 +346,7 @@ partial class Live : Form
                     int speech = voiced;
                     if (speech < 3072) continue;
                     if (previewEnd == clock) continue;
+                    if (pending >= 0 && pending != clock) { delayedFinish = null; pending = -1; }
                     int limit = lyrics ? 80000 : 120000;
                     final = silence >= PreviewPause || samples.Count >= limit;
                     preview = final && silence < ConfirmPause && samples.Count < limit;
@@ -323,6 +372,8 @@ partial class Live : Form
                         if (score < lowest) { cut = i; lowest = score; }
                     }
                     if (!final || preview) lock (samples) { if (epoch == id && !background && samples.Count >= cut) { samples.RemoveRange(0, cut); voiced = Math.Min(voiced, samples.Count); } }
+                    voices.Finish(id,start,start+cut,false);
+                    turnHadHuman = turnHadPrompt = false;
                     start += cut;
                     data = data[cut..]; end -= cut; next = true;
                 }
@@ -364,21 +415,48 @@ partial class Live : Form
                     int verified = voices.Read(id,clock,start)?.Speaker ?? voice;
                     if (verified >= 0 && verified != current) confirmations = 0;
                     voice = verified;
-                    if (voice >= 0) current = voice;
+                    if (voice >= 0 && current < 0) current = voice;
                 }
                 line = Subtitles.Dialogue(line);
                 line = Regex.Replace(line.Trim(), @"(.{5,}?)((?:\s*\1){2,})", "$1", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+                bool synthetic = !lyrics && (voices.Device(id,start,clock) ||
+                    (voice < 0 && Interlocked.Read(ref lastSynthetic) > start + 4800));
+                var decision = lyrics ? new DevicePrompts.Decision(line,"",false)
+                    : DevicePrompts.Check(line,synthetic,voice >= 0,final || preview);
+                bool prompt = decision.Notice.Length > 0;
+                if (prompt) { confirmations = 0; turnHadPrompt = true; }
+                line = decision.Dialogue;
+                if (prompt && line.Length == 0 && !next && num > 0)
+                {
+                    Withdraw(id,num);
+                    next = true;
+                }
                 if (line.Length > 0)
                 {
                     if (next || num == 0) num++;
                     revision++;
                     ShowLine(line, "Large-v3 " + (en ? "English" : refine ? "detail" : "live") + " • " + backend + " • " + sw.ElapsedMilliseconds + " ms", id, next, voice, num, revision);
                     previousVoice = voice;
-                    if (language == "zh" && final && (!distant || lyrics) && enabled && epoch == id && contextGen == cg)
+                    if (language == "zh" && final && !turnHadPrompt && (!distant || lyrics) && enabled && epoch == id && contextGen == cg)
                         context.Add(cg, num, voice, line, data, lyrics || light ? null : OriginalWindow(start,end+tail), !light);
                     next = false;
                 }
-                if (final) { next = true; current = -1; pending = -1; }
+                if (final || preview)
+                {
+                    bool human = !distant && !turnHadPrompt && !decision.Hold && line.Length > 0;
+                    bool device = prompt && line.Length == 0 && !lyrics;
+                    string message = device && DevicePrompts.AllowNotice(language,
+                        !turnHadHuman && Interlocked.Read(ref lastMain) <= clock,backgroundAllowed)
+                        ? decision.Notice : "";
+                    int number = num;
+                    if (final) FinishTurn(id,start,clock,number,human,device,message);
+                    else delayedFinish = () => FinishTurn(id,start,clock,number,human,device,message);
+                }
+                if (!prompt && !distant && line.Length > 0 && voice >= 0) turnHadHuman = true;
+                if (final) {
+                    next = true; current = -1; pending = -1;
+                    turnHadPrompt = turnHadHuman = false; delayedFinish = null;
+                }
             }
         }
         catch (Exception ex) { ShowLine(ex.GetBaseException().Message, "Error", epoch); }
@@ -394,4 +472,51 @@ static class Subtitles
         var cleaned = Regex.Replace(text, @"[\[(（【]\s*(?:(?:soft|loud|upbeat|background|dramatic|instrumental|playing|sad)\s+)*(?:music|song|silence|applause|laughter|inaudible|noise|singing|音乐|音樂|背景音乐|掌声|笑声)(?:\s+(?:playing|plays|continues|fades|in the background))*[ .…!]*[\])）】]|[♫♪♬🎵🎶]+", "", RegexOptions.IgnoreCase).Trim();
         return Regex.IsMatch(cleaned, @"^(?:(?:background |soft |upbeat )?music(?: playing| plays)?|[.?!\s…-]+)[.!…]*$", RegexOptions.IgnoreCase) ? "" : cleaned;
     }
+}
+
+// Classify the original language separately from the displayed English translation.
+static class DevicePrompts
+{
+    public record Decision(string Dialogue, string Notice, bool Hold);
+    const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    const string Distance = @"(?:\d+(?:[.,]\d+)?\s*|(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|a|half|quarter|of|hundred|thousand|and)[ -]+){1,7})(?:m|km|met(?:er|re)s?|kilomet(?:er|re)s?|feet|ft|yards?|miles?)\b";
+    static readonly Regex Instructions = new(
+        @"^(?:(?:now|please|then|ahead)[, ]+)?(?:" +
+        @"(?:in|after|for)\s+"+Distance+@"|"+Distance+@"\s+(?:ahead|turn|keep|take|continue)|" +
+        @"(?:turn|bear|keep|stay|make a|take a)\s+(?:to (?:the )?|slightly |slight |sharp )?(?:left|right|u[- ]?turn)(?:$|[,.!]| (?:at|on|onto|in|to|toward|ahead|and|then|for|now)\b)|" +
+        @"at the (?:next )?(?:intersection|traffic light|junction)[, ]+(?:turn|take|keep|continue)|" +
+        @"(?:at|enter|exit) the (?:next )?roundabout|take (?:the )?(?:next |first |second |third |fourth |\d+(?:st|nd|rd|th) )?(?:exit|ramp)|" +
+        @"(?:continue|proceed|head) (?:straight|on |onto |for |toward|north|east|south|west)|" +
+        @"(?:your |the )?destination (?:is|will be)|you(?: have|'ve) (?:arrived|reached) (?:at )?your destination|(?:recalculating|rerouting|replanning|route recalculation|gps signal (?:lost|restored)|speed camera ahead|speed limit (?:is |of )?\d+|navigation (?:started|ended))\b|" +
+        @"(?:the )?(?:bluetooth (?:device |connection )?(?:is )?(?:connected|disconnected)|battery (?:is )?low|low battery|incoming call from|you have (?:a new|\d+ new) (?:message|notification)|please connect (?:the |your )?charger)\b|" +
+        @"(?:前方|请在|请向|即将到达目的地|您已到达|正在重新规划路线|导航结束|向左转|向右转|请掉头|请直行|蓝牙已连接|电量不足))",
+        Options,TimeSpan.FromMilliseconds(150));
+    static readonly Regex Fragment = new(
+        @"^(?:(?:in|after) (?:\d+|one|two|three|four|five|six|seven|eight|nine|a)(?: hundred| thousand)?|(?:please |then )?(?:turn|keep|take the|continue straight|at the roundabout|your destination|you have arrived))[\s,.…!]*$", Options);
+
+    public static Decision Check(string text, bool synthetic, bool familiar, bool final)
+    {
+        var parts = Regex.Split(text.Trim(),@"(?<=[.!?。！？])\s+");
+        var people = new List<string>();
+        var notices = new List<string>();
+        bool hold = false;
+        foreach (string part in parts)
+        {
+            if (part.Length == 0) continue;
+            string phrase = part.Trim(' ','"','♪').Replace('’','\'').TrimEnd('.','!');
+            bool instruction;
+            try { instruction = Instructions.IsMatch(phrase); }
+            catch (RegexMatchTimeoutException) { return new(text,"",false); }
+            // Keep short, unqualified directions from an established participant.
+            if (!synthetic && familiar && Regex.IsMatch(phrase,@"^(turn|keep|stay) (left|right)$", Options))
+                instruction = false;
+            if (instruction) notices.Add(part);
+            else if (!final && Fragment.IsMatch(phrase)) hold = true;
+            else people.Add(part);
+        }
+        if (synthetic && notices.Count == 0) return new("",text,false);
+        return new(string.Join(" ",people),string.Join(" ",notices),hold);
+    }
+    public static bool AllowNotice(string language,bool quiet,bool enabled) =>
+        language == "zh" && quiet && enabled;
 }

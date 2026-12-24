@@ -72,6 +72,7 @@ partial class Live
             if (!clear) paused = !paused;
             epoch++; contextGen++; samples.Clear(); voiceWindow.Clear(); Array.Clear(original); silence = voiced = 0; ambient = "";
             voices.BeginEpoch(epoch,clear);
+            notice = "";
             if (clear) known = 0;
             caption.Tag = history.Tag = null;
             history.Text = ""; caption.ForeColor = Color.White;
@@ -177,6 +178,9 @@ partial class Live
         {
             caption.Tag=null; caption.ForeColor=Color.White; caption.Text="";
         }
+        if (!connected || paused || !backgroundAllowed || Interlocked.Read(ref lastMain)>noticeEnd ||
+            Environment.TickCount64-backgroundAt>3600) notice="";
+        if (notice.Length > 0) gap=notice;
         string stats=diagnostics && !toolbar ? Stats() : "";
         var key = $"{Size}|{DeviceDpi}|{toolbar}|{hover}|{caption.Text}|{history.Text}|{known}|{sourceName}|{shade}|{fontSize}|{gap}|{updateTitle}|{paused}|{stats}";
         if (lastView == key) return;
@@ -229,7 +233,7 @@ partial class Live
         if (prior) Words(history.Text,new(Px(18),Px(50),Width-Px(36),Px(29)),17,Color.FromArgb(205,history.ForeColor));
         int top=prior?Px(80):Px(49);
         bool quiet = gap!="" || caption.Tag?.Speaker==-2;
-        Words(gap!=""?(gap=="Chatter"?"Background chatter":"♪   "+gap):caption.Text,new(Px(14),top,Width-Px(28),Height-top-Px(5)),
+        Words(gap!=""?(notice.Length>0?"Background   "+notice:gap=="Chatter"?"Background chatter":"♪   "+gap):caption.Text,new(Px(14),top,Width-Px(28),Height-top-Px(5)),
             quiet?19:fontSize,quiet?Color.LightSteelBlue:caption.ForeColor,true);
         if (toolbar)
         {

@@ -39,26 +39,37 @@ try {
 if ((Test-Path $shortcut) -or (Test-Path "$folder/Translator.exe")) { throw 'Uninstall failed' }
 Write-Host 'Uninstall passed.'
 
-# Exercise the first in-app update on a disposable Windows runner only.
+# Exercise upgrades on a disposable Windows runner only.
 if ($env:GITHUB_ACTIONS -eq 'true' -and $UpgradeVersion) {
-    $old = Join-Path $PWD 'deps/Translator-1.4.0.msi'
-    Invoke-WebRequest 'https://github.com/culii/Translator/releases/download/v1.4.0/Translator-win-x64.msi' -OutFile $old
-    if ((Get-FileHash $old).Hash -ne '12A434EDD0D35B3ACC1ECD75145B79D421EB0B876DE1AD73C832F1D215978A90') {
-        throw 'Unexpected v1.4.0 installer'
-    }
     function Get-InstalledTranslatorVersion {
         [Reflection.AssemblyName]::GetAssemblyName((Join-Path $folder 'Translator.dll')).Version.ToString(3)
     }
-    Invoke-InstallerTest '/i' $old
-    $installed = $old
-    try {
-        if ((Get-InstalledTranslatorVersion) -ne '1.4.0') { throw 'Incorrect baseline version' }
-        Invoke-InstallerTest '/i'
-        $installed = $msi
-        if ((Get-InstalledTranslatorVersion) -ne $UpgradeVersion -or !(Test-Path $shortcut)) {
-            throw 'Upgrade failed to update the app or preserve its shortcut'
-        }
-        Write-Host "Upgraded installed Translator from 1.4.0 to $UpgradeVersion."
-    } finally { Invoke-InstallerTest '/x' $installed }
-    if ((Test-Path $shortcut) -or (Test-Path "$folder/Translator.exe")) { throw 'Upgrade uninstall failed' }
+    $baselines = @{
+        '1.4.0' = '12A434EDD0D35B3ACC1ECD75145B79D421EB0B876DE1AD73C832F1D215978A90'
+        '1.4.1' = '73E4FEB626E16F936D4BEA368B1215BC71E703DC390026089410F0CB4590CFB1'
+    }
+    $cache = Join-Path $env:LOCALAPPDATA 'Translator/Models'
+    $partial = Join-Path $cache 'context.gguf.part'
+    if (Test-Path $partial) { throw 'Use a clean test account' }
+    New-Item -ItemType Directory -Path $cache -Force | Out-Null
+    foreach ($baseline in $baselines.Keys) {
+        if ([version]$baseline -ge [version]$UpgradeVersion) { continue }
+        $old = Join-Path $PWD "deps/Translator-$baseline.msi"
+        Invoke-WebRequest "https://github.com/culii/Translator/releases/download/v$baseline/Translator-win-x64.msi" -OutFile $old
+        if ((Get-FileHash $old).Hash -ne $baselines[$baseline]) { throw "Unexpected v$baseline installer" }
+        Invoke-InstallerTest '/i' $old
+        $installed = $old
+        try {
+            if ((Get-InstalledTranslatorVersion) -ne $baseline) { throw 'Incorrect baseline version' }
+            [IO.File]::WriteAllText($partial,"fixture-$baseline")
+            Invoke-InstallerTest '/i'
+            $installed = $msi
+            if ((Get-InstalledTranslatorVersion) -ne $UpgradeVersion -or !(Test-Path $shortcut)) {
+                throw 'Upgrade failed to update the app or preserve its shortcut'
+            }
+            if ([IO.File]::ReadAllText($partial) -ne "fixture-$baseline") { throw 'Pending download changed' }
+            Write-Host "Upgraded installed Translator from $baseline to $UpgradeVersion preserving pending model download."
+        } finally { Invoke-InstallerTest '/x' $installed }
+        if ((Test-Path $shortcut) -or (Test-Path "$folder/Translator.exe")) { throw 'Upgrade uninstall failed' }
+    }
 }

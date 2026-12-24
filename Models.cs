@@ -76,11 +76,28 @@ sealed class Models : Form
         };
     }
 
+    static void Install(Model m, string temp, string path)
+    {
+        File.Move(temp, path, true);
+        File.WriteAllText(path + ".verified", Stamp(m, new FileInfo(path)));
+    }
+
     async Task Fetch(HttpClient client, Model m, CancellationToken token)
     {
         Directory.CreateDirectory(Cache);
         var path = Path.Combine(Cache, m.File);
         var temp = path + ".part";
+        // Older builds could reject a complete download solely due to hex casing.
+        if (File.Exists(temp))
+        {
+            status.Text = $"Checking existing download for {m.File}…";
+            if (await ModelFiles.VerifiedAsync(temp,m.Hash,token))
+            {
+                Install(m,temp,path);
+                progress.Value = 100;
+                return;
+            }
+        }
         status.Text = $"Connecting for {m.File}…";
         progress.Value = 0;
         using var response = await client.GetAsync(m.Url, HttpCompletionOption.ResponseHeadersRead, token);
@@ -104,9 +121,20 @@ sealed class Models : Form
                 status.Text = $"{m.File}   •   {file.Position / 1000000:N0} MB downloaded";
             }
         }
-        if (Convert.ToHexString(sha.GetHashAndReset()) != m.Hash) throw new IOException($"Verification failed for {m.File}.");
-        File.Move(temp, path, true);
-        File.WriteAllText(path + ".verified", Stamp(m, new FileInfo(path)));
+        if (!ModelFiles.Matches(sha.GetHashAndReset(),m.Hash)) throw new IOException($"Verification failed for {m.File}.");
+        Install(m,temp,path);
         progress.Value = 100;
+    }
+}
+
+static class ModelFiles
+{
+    public static bool Matches(byte[] digest, string expected) =>
+        digest.Length == 32 && Convert.ToHexString(digest).Equals(expected, StringComparison.OrdinalIgnoreCase);
+
+    public static async Task<bool> VerifiedAsync(string path,string expected,CancellationToken token)
+    {
+        await using var prior = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,131072,true);
+        return Matches(await SHA256.HashDataAsync(prior,token),expected);
     }
 }
