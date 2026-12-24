@@ -11,6 +11,14 @@ No language switch is needed. Detection runs on short audio windows. Very short 
 
 **[Download Translator for Windows x64](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi)** · [Release notes and SHA-256 checksum](https://github.com/culii/Translator/releases/latest)
 
+## What's new in v1.4.1
+
+- **Earlier captions.** Translator starts drafting sooner and updates the overlay as soon as the text is ready. In a local replay of six clip starts, the median time to the first displayed draft fell from 1.54 to 1.21 seconds. These measurements include leading silence and exclude startup and background revisions. Results vary by device and audio.
+- **A second listen for unclear Mandarin.** When there is time, the context worker checks uncertain words against a version of the original audio with quieter syllables lifted. Accents and slurred words can still cause errors.
+- **Automatic captions for singing.** During gaps in conversation, look for ♪ before translated Mandarin lyrics or transcribed English vocals. Leave **… → Background in gaps** enabled. No separate song mode is needed.
+
+Already using v1.4.0? [Update from the app](#updates). The model files are unchanged.
+
 ## Install
 
 1. On Windows 11 x64, download and run **Translator-win-x64.msi**. The installer includes the app, .NET and the local inference engine. The installer is unsigned, so Windows may show an unknown publisher warning. Use the official release and compare the published SHA-256 checksum if needed.
@@ -49,13 +57,17 @@ The transparent toolbar hides during playback. Hover to bring it back. Drag the 
 
 A streaming noise reducer and speech detector run before captioning. A separate worker compares recent speech against up to four profiles, checks both halves of the sample and looks for agreement with a longer sample. It keeps only the latest pending job. Captions can appear before a voice is known. Learning a colour takes at least two consistent samples separated in time. Strong matches slowly update the profile while retaining its original reference.
 
+**Live singing** is detected automatically during gaps in conversation. A ♪ before a line marks a lyric caption. Mandarin vocals are translated into English and English vocals are transcribed. The app uses the original audio mix when it detects vocals, including group singing that the speech filter may suppress. There is no separate song mode. Singing can still be missed, especially with overlapping voices or loud backing tracks.
+
 **Background in gaps** is on by default. Translator uses speech level, known voices and an audio classifier to prioritise dialogue. During pauses, quieter speech may appear as a smaller background caption. Music, singing or chatter labels require repeated classifier agreement. Detected background samples are excluded from learning. You can switch this off to hide background captions. These are estimates from one audio mix. Loud lyrics and nearby voices can still be mistaken for conversation.
 
 Returning speakers can keep their colours across pauses. The app never adds a fifth slot or evicts a confirmed voice to make room. An unfamiliar voice may stay white. Similar voices, music, laughter, rapid interruptions and simultaneous speech can still cause incorrect matches. Translator cannot separate overlapping voices or identify people by name.
 
 ### Translation and language
 
-For Mandarin, the context model checks the English draft against a Mandarin transcript and up to four previous turns. Rapid speaker changes and slow live passes can skip revisions to keep up. A late result can update its own visible line but cannot replace a newer one. Translator does not censor profanity. The model is asked to preserve the speaker's tone, including explicit language. If a revision adds masking or drops detected profanity, the draft stays visible. Either model can still mishear, omit or soften a phrase.
+The app wakes the caption worker on incoming audio and paints new lines immediately. It starts with short drafts and can reuse an agreed language for one intermediate update. It detects again on new turns and final passes. Processing starts during a brief pause while the audio is still available if speech resumes.
+
+For Mandarin, the context model checks the English draft against a Mandarin transcript and up to four previous turns. When recognition is uncertain, the background worker can compare the filtered Mandarin transcript with a second reading of the original audio with quieter syllables lifted. This extra check is skipped when the worker is busy. The context model considers sound-alike words and regional pronunciations. Heavy accents, slurring and incomplete words can still cause errors. Rapid speaker changes can skip revisions to keep up. A late result can update its own visible line but cannot replace a newer one. Translator does not censor profanity. The model is asked to preserve the speaker's tone, including explicit language. If a revision adds masking or drops detected profanity, the draft stays visible. Either model can still mishear, omit or soften a phrase.
 
 ## Privacy and storage
 
@@ -67,9 +79,19 @@ The installer places the program in `%LOCALAPPDATA%\Programs\Translator`. Verifi
 
 ## Updates
 
+### Update from v1.4.0 to v1.4.1
+
+1. Hover over the overlay and choose **… → Check for updates**. If the startup check has already found the release, choose **Install v1.4.1**.
+2. Confirm the download and finish Windows Installer. Translator closes during the update.
+3. Reopen **Translator** from Start. Check the version at the bottom of **…**. A second update check should report that you have the latest release.
+
+The installer upgrades an existing Start menu installation in place. If you run `dist\Translator.exe` from a development folder, the installer creates or updates a separate Start menu copy. That copy uses its own model cache and may ask for the models on first launch.
+
+### Older versions and update settings
+
 Coming from v1.3 or earlier? Close Translator and run the [latest MSI](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi) once. v1.4 adds about 16 MB of audio models. Click **Download** when prompted. Existing verified models are reused.
 
-From v1.4, Translator contacts GitHub for the latest stable release on startup. Turn off **… → Check at startup** to disable this request. A cyan dot on the menu signals an available update. Choose **Check for updates** or **Install v…** and confirm. Translator downloads the official MSI, checks its size and SHA-256 against the GitHub release, launches Windows Installer and closes. Finish the installation and reopen Translator from Start. No recompilation is needed. The installer is unsigned. The digest checks the download against GitHub metadata and does not authenticate a publisher independently. Development builds install a separate Start menu copy.
+From v1.4, Translator contacts GitHub for the latest stable release on startup. Turn off **… → Check at startup** to disable this request. A cyan dot on the menu signals an available update. Choose **Check for updates** or **Install v…** and confirm. Translator downloads the official MSI, checks its size and SHA-256 against the GitHub release, launches Windows Installer and closes. Finish the installation and reopen Translator from Start. No recompilation is needed. The installer is unsigned. The digest checks the download against GitHub metadata and does not authenticate a publisher independently.
 
 ## Build from source
 
@@ -84,9 +106,9 @@ The source build downloads models into dist. The small Silero speech detector is
 
 ## Publish a release
 
-Maintainers can push tested changes to main, then select **Actions → Windows installer → Run workflow** on main. Enter a new three-part version such as `1.4.1` without a leading v. Alternatively, push a new tag such as `v1.4.1`. Use one method per version. A regular push to main does not publish an installer.
+Maintainers can push tested changes to main, then select **Actions → Windows installer → Run workflow** on main. Enter a new three-part version such as `1.4.2` without a leading v. Alternatively, push a new tag such as `v1.4.2`. Use one method per version. A regular push to main does not publish an installer.
 
-GitHub Actions compiles the Windows audio component, checks speaker assignment, reset and subtitle wording, builds a self-contained x64 MSI, checks installation and removal on a clean runner, and publishes the installer and its SHA-256 checksum. No local compilation is required. To package locally, install the Visual Studio C++ build tools with the x64 CRT redistributable files, then run `./packaging/build.ps1 -Version 1.4.1` in PowerShell 7. The output is in release. The smoke test installs and uninstalls the app and is intended only for a clean test account.
+GitHub Actions compiles the Windows audio component, checks speaker assignment, reset and subtitle wording, builds a self-contained x64 MSI, checks installation and removal on a clean runner, and publishes the installer and its SHA-256 checksum. No local compilation is required. To package locally, install the Visual Studio C++ build tools with the x64 CRT redistributable files, then run `./packaging/build.ps1 -Version 1.4.2` in PowerShell 7. The output is in release. The smoke test installs and uninstalls the app and is intended only for a clean test account.
 
 ## Components
 

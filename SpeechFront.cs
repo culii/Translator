@@ -9,7 +9,7 @@ sealed class Scene : IDisposable
     readonly List<float> recent = new();
     int since, generation;
     readonly Task worker;
-    public record Reading(int Id, string Label, int Votes);
+    public record Reading(int Id, string Label, int Votes, bool Vocals);
     public volatile Reading Latest;
     public Scene()
     {
@@ -21,24 +21,29 @@ sealed class Scene : IDisposable
         worker = Task.Run(async () => {
             await foreach (var (id,pcm) in queue.Reader.ReadAllAsync())
             {
-                string label = Detect(pcm);
+                var (label, vocals) = Detect(pcm);
                 var last = Latest;
-                Latest = new(id, label, last?.Id == id && last.Label == label ? last.Votes + 1 : 1);
+                Latest = new(id, label, last?.Id == id && last.Label == label ? last.Votes + 1 : 1, vocals);
             }
         });
     }
-    public string Detect(float[] pcm)
+    public (string Label, bool Vocals) Detect(float[] pcm)
     {
-        if (VoiceBank.Dot(pcm,pcm) < pcm.Length * .000002f) return "";
+        if (VoiceBank.Dot(pcm,pcm) < pcm.Length * .000002f) return ("",false);
         using var stream = model.CreateStream();
         stream.AcceptWaveform(16000,pcm);
         var events = model.Compute(stream,12);
         float Score(params int[] ids) => events.Where(e => ids.Contains(e.Index)).Select(e=>e.Prob).DefaultIfEmpty().Max();
         float dialogue = Score(0,1,2,3,4);
-        float music = Score(137), singing = Score(27,32,33,34,35);
+        float vocals = Score(27,28,32,33,34,35,36);
+        return (Classify(dialogue,Score(137),vocals,Score(68)), vocals > .07f);
+    }
+    public static string Classify(float dialogue, float music, float singing, float chatter)
+    {
         if (dialogue >= .26f) return "";
-        if (music > .62f && music > 3 * dialogue) return singing > .26f ? "Singing" : "Music";
-        return Score(68) > .45f ? "Chatter" : "";
+        if ((singing > .40f || (singing > .16f && music > .48f)) && singing > dialogue) return "Singing";
+        if (music > .62f && music > 3 * dialogue) return "Music";
+        return chatter > .45f ? "Chatter" : "";
     }
     public void Feed(int id, float[] pcm)
     {
@@ -59,7 +64,7 @@ sealed class SpeechFront : IDisposable
 {
     readonly OnlineSpeechDenoiser filter;
     readonly VoiceActivityDetector detector;
-    readonly List<float> frames = new();
+    readonly List<float> frames = new(), original = new();
     double level, reference;
     int hold, quiet;
     public SpeechFront()
@@ -81,12 +86,15 @@ sealed class SpeechFront : IDisposable
     }
     public void Reset()
     {
-        filter.Reset(); detector.Reset(); frames.Clear();
+        filter.Reset(); detector.Reset(); frames.Clear(); original.Clear();
         level = reference = hold = quiet = 0;
     }
-    public void Feed(short[] block, Action<float[],bool,bool> send)
+    public void Feed(short[] block, Action<float[],bool,bool,float[]> send)
     {
         var raw = Array.ConvertAll(block, x => x / 32768f);
+        original.AddRange(raw);
+        // Keep the same sample clock as the streaming denoiser, including its lookahead.
+        if (original.Count > 16000) original.RemoveRange(0,original.Count-16000);
         var clean = filter.Run(raw, 16000);
         if (clean == null) return;
         try { if (clean.NumSamples > 0) frames.AddRange(clean.Samples); }
@@ -107,7 +115,9 @@ sealed class SpeechFront : IDisposable
             if (speech && level > reference) reference += .09 * (level - reference);
             if (speech && level >= reference * .035) hold = 9;
             else if (hold > 0) hold--;
-            send(frame, speech, hold > 0);
+            var source = original.Count >= 512 ? original.GetRange(0,512).ToArray() : frame;
+            if (original.Count >= 512) original.RemoveRange(0,512);
+            send(frame, speech, hold > 0, source);
         }
     }
     public void Dispose() { detector.Dispose(); filter.Dispose(); }

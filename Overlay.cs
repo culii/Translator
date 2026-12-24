@@ -70,7 +70,7 @@ partial class Live
         lock(samples)
         {
             if (!clear) paused = !paused;
-            epoch++; contextGen++; samples.Clear(); silence = voiced = 0; ambient = "";
+            epoch++; contextGen++; samples.Clear(); voiceWindow.Clear(); Array.Clear(original); silence = voiced = 0; ambient = "";
             voices.BeginEpoch(epoch,clear);
             if (clear) known = 0;
             caption.Tag = history.Tag = null;
@@ -172,8 +172,8 @@ partial class Live
         hover = Hit(p);
         Cursor = hover >= 0 ? Cursors.Hand : p.X>Width-Px(22) && p.Y>Height-Px(22) ? Cursors.SizeNWSE : Cursors.SizeAll;
         string gap = backgroundAllowed && !paused && connected && Environment.TickCount64 - Interlocked.Read(ref lastSpeech)>2300 ? ambient : "";
-        if (caption.Tag?.Speaker == -2 && backgroundAllowed && background && Environment.TickCount64 - backgroundAt < 2700) gap="";
-        if (caption.Tag?.Speaker == -2 && (!backgroundAllowed || !background || Environment.TickCount64 - backgroundAt > 3700))
+        if (caption.Tag?.Speaker <= -2 && backgroundAllowed && background && Environment.TickCount64 - backgroundAt < 2700) gap="";
+        if (caption.Tag?.Speaker <= -2 && (!backgroundAllowed || !background || Environment.TickCount64 - backgroundAt > 3700))
         {
             caption.Tag=null; caption.ForeColor=Color.White; caption.Text="";
         }

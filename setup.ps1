@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([switch]$Package, [version]$Version = '1.4.0')
+param([switch]$Package, [version]$Version = '1.4.1')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force deps,dist,dist/engine | Out-Null

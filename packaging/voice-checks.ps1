@@ -35,13 +35,26 @@ if ($lines::Dialogue('♪ [Background music playing] Hello!') -cne 'Hello!' -or
     $lines::Dialogue('I love music.') -cne 'I love music.') { throw 'Stage direction regression' }
 $updates=$assembly.GetType('Updates',$true)
 $asset=@{name='Translator-win-x64.msi';size=1024;digest='sha256:'+('a'*64)
-    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.0/Translator-win-x64.msi'}
-$release=@{tag_name='v1.4.0';draft=$false;prerelease=$false;assets=@($asset)}
+    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.1/Translator-win-x64.msi'}
+$release=@{tag_name='v1.4.1';draft=$false;prerelease=$false;assets=@($asset)}
 $json=$release | ConvertTo-Json -Depth 4
-if (!$updates::Parse($json,[version]'1.3.0') -or $updates::Parse($json,[version]'1.4.0.0')) {throw 'Incorrect version comparison'}
+if (!$updates::Parse($json,[version]'1.4.0.0') -or $updates::Parse($json,[version]'1.4.1.0')) {throw 'Incorrect version comparison'}
 foreach ($invalid in $json.Replace('github.com','example.org'),$json.Replace('sha256:','missing:')) {
     $rejected=$false
-    try { $null=$updates::Parse($invalid,[version]'1.3.0') } catch { $rejected=$true }
+    try { $null=$updates::Parse($invalid,[version]'1.4.0.0') } catch { $rejected=$true }
     if (!$rejected) {throw 'Invalid update accepted'}
 }
 Write-Host 'Update and background label checks passed.'
+$scene=$assembly.GetType('Scene',$true)
+if ($scene::Classify(.7,.9,.6,0) -ne '' -or
+    $scene::Classify(.05,.9,.05,0) -ne 'Music' -or
+    $scene::Classify(.05,.85,.2,0) -ne 'Singing' -or
+    $scene::Classify(.05,.05,.65,0) -ne 'Singing' -or
+    $scene::Classify(.01,.02,.01,.6) -ne 'Chatter') { throw 'Speech or singing priority regression' }
+if ($null -ne $ctx::LevelSpeech([float[]]::new(512))) { throw 'Silent second pass amplified' }
+$quiet=[float[]]::new(512)
+$quiet[0]=.05
+$quiet[511]=1
+$levelled=$ctx::LevelSpeech($quiet)
+if ($levelled.Length -lt 25600 -or $levelled[0] -le .05 -or $levelled[511] -gt 1) { throw 'Speech leveling failed' }
+Write-Host 'Vocal classification and speech leveling checks passed.'
