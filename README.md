@@ -4,6 +4,8 @@ Live English subtitles for audio from a Windows app you choose. Translator autom
 
 **[Download for Windows 11 x64](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi)** · [Release notes and checksums](https://github.com/culii/Translator/releases)
 
+![Translator overlay showing the toolbar and two speakers with blue and gold subtitles](docs/screenshots/overlay.png)
+
 ## Get started
 
 1. Run **Translator-win-x64.msi**. The installer is unsigned, so Windows may show an unknown publisher warning.
@@ -11,6 +13,8 @@ Live English subtitles for audio from a Windows app you choose. Translator autom
 3. Play your stream or video, click **Select source** and choose the browser or player. **Mute any unwanted browser tabs** because the app captures all audible tabs in that browser.
 
 Translator remembers your selection and reconnects on startup if it finds one matching app. Audio processing stays on your PC. Translator saves no recordings, transcripts or speaker profiles.
+
+![Audio source picker with Firefox playing and Chrome, mpv and VLC idle](docs/screenshots/source-picker.png)
 
 ## Using the overlay
 
