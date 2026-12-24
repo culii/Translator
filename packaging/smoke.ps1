@@ -1,3 +1,4 @@
+param([string]$UpgradeVersion)
 $ErrorActionPreference = 'Stop'
 $msi = (Resolve-Path 'release/Translator-win-x64.msi').Path
 $folder = Join-Path $env:LOCALAPPDATA 'Programs/Translator'
@@ -39,7 +40,7 @@ if ((Test-Path $shortcut) -or (Test-Path "$folder/Translator.exe")) { throw 'Uni
 Write-Host 'Uninstall passed.'
 
 # Exercise the first in-app update on a disposable Windows runner only.
-if ($env:GITHUB_ACTIONS -eq 'true' -and $env:VERSION -eq '1.4.1') {
+if ($env:GITHUB_ACTIONS -eq 'true' -and $UpgradeVersion) {
     $old = Join-Path $PWD 'deps/Translator-1.4.0.msi'
     Invoke-WebRequest 'https://github.com/culii/Translator/releases/download/v1.4.0/Translator-win-x64.msi' -OutFile $old
     if ((Get-FileHash $old).Hash -ne '12A434EDD0D35B3ACC1ECD75145B79D421EB0B876DE1AD73C832F1D215978A90') {
@@ -54,10 +55,10 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:VERSION -eq '1.4.1') {
         if ((Get-InstalledTranslatorVersion) -ne '1.4.0') { throw 'Incorrect baseline version' }
         Invoke-InstallerTest '/i'
         $installed = $msi
-        if ((Get-InstalledTranslatorVersion) -ne '1.4.1' -or !(Test-Path $shortcut)) {
+        if ((Get-InstalledTranslatorVersion) -ne $UpgradeVersion -or !(Test-Path $shortcut)) {
             throw 'Upgrade failed to update the app or preserve its shortcut'
         }
-        Write-Host 'Upgraded installed Translator from 1.4.0 to 1.4.1.'
+        Write-Host "Upgraded installed Translator from 1.4.0 to $UpgradeVersion."
     } finally { Invoke-InstallerTest '/x' $installed }
     if ((Test-Path $shortcut) -or (Test-Path "$folder/Translator.exe")) { throw 'Upgrade uninstall failed' }
 }

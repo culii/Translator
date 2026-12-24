@@ -1,0 +1,28 @@
+name: Verify published Windows update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-update.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify latest release and upgrade from v1.4.0
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod 'https://api.github.com/repos/culii/Translator/releases/latest'
+          if ($release.tag_name -cnotmatch '^v(\d+\.\d+\.\d+)$') { throw 'Unexpected tag' }
+          $version = $Matches[1]
+          $asset = $release.assets | Where-Object name -eq 'Translator-win-x64.msi'
+          $url = "https://github.com/culii/Translator/releases/download/v$version/Translator-win-x64.msi"
+          if ($asset.browser_download_url -ne $url) { throw 'Unexpected download URL' }
+          New-Item -ItemType Directory -Path release,deps -Force | Out-Null
+          $path = 'release/Translator-win-x64.msi'
+          Invoke-WebRequest $url -OutFile $path
+          if ("sha256:$((Get-FileHash $path).Hash)" -ne $asset.digest) { throw 'Unexpected installer checksum' }
+          ./packaging/smoke.ps1 -UpgradeVersion $version
