@@ -35,13 +35,13 @@ if ($lines::Dialogue('♪ [Background music playing] Hello!') -cne 'Hello!' -or
     $lines::Dialogue('I love music.') -cne 'I love music.') { throw 'Stage direction regression' }
 $updates=$assembly.GetType('Updates',$true)
 $asset=@{name='Translator-win-x64.msi';size=1024;digest='sha256:'+('a'*64)
-    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.2/Translator-win-x64.msi'}
-$release=@{tag_name='v1.4.2';draft=$false;prerelease=$false;assets=@($asset)}
+    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.3/Translator-win-x64.msi'}
+$release=@{tag_name='v1.4.3';draft=$false;prerelease=$false;assets=@($asset)}
 $json=$release | ConvertTo-Json -Depth 4
-if (!$updates::Parse($json,[version]'1.4.1.0') -or $updates::Parse($json,[version]'1.4.2.0')) {throw 'Incorrect version comparison'}
+if (!$updates::Parse($json,[version]'1.4.2.0') -or $updates::Parse($json,[version]'1.4.3.0')) {throw 'Incorrect version comparison'}
 foreach ($invalid in $json.Replace('github.com','example.org'),$json.Replace('sha256:','missing:')) {
     $rejected=$false
-    try { $null=$updates::Parse($invalid,[version]'1.4.1.0') } catch { $rejected=$true }
+    try { $null=$updates::Parse($invalid,[version]'1.4.2.0') } catch { $rejected=$true }
     if (!$rejected) {throw 'Invalid update accepted'}
 }
 Write-Host 'Update and background label checks passed.'

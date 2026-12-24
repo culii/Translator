@@ -4,12 +4,52 @@ $msi = (Resolve-Path 'release/Translator-win-x64.msi').Path
 $folder = Join-Path $env:LOCALAPPDATA 'Programs/Translator'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Translator.lnk'
 if ((Test-Path $folder) -or (Test-Path $shortcut)) { throw 'Run only on a clean test account.' }
-function Invoke-InstallerTest($operation, $package = $msi) {
-    $proc = Start-Process msiexec.exe -ArgumentList "$operation `"$package`" /qn /norestart /L*v `"$PWD/deps/install-$($operation.TrimStart('/')).log`"" -WindowStyle Hidden -Wait -PassThru
+function Invoke-InstallerTest($operation, $package = $msi, [switch]$VisibleInstall) {
+    $ui = if ($VisibleInstall) { '/qb!' } else { '/qn' }
+    $proc = Start-Process msiexec.exe -ArgumentList "$operation `"$package`" $ui /norestart /L*v `"$PWD/deps/install-$($operation.TrimStart('/')).log`"" -WindowStyle Hidden -PassThru
+    if (!$proc.WaitForExit(120000)) { throw 'Installer timed out' }
     if ($proc.ExitCode -ne 0) { throw "Windows Installer returned $($proc.ExitCode)" }
 }
-Invoke-InstallerTest '/i'
+function Test-TranslatorRuntime {
+    $runtime = (Get-Content -LiteralPath "$folder/Translator.runtimeconfig.json" -Raw | ConvertFrom-Json).runtimeOptions
+    $desktop = $runtime.includedFrameworks | Where-Object name -eq 'Microsoft.WindowsDesktop.App'
+    if ($runtime.tfm -ne 'net10.0' -or $desktop.version -notlike '10.*' -or
+        ([Diagnostics.FileVersionInfo]::GetVersionInfo("$folder/coreclr.dll")).FileMajorPart -ne 10) {
+        throw 'Expected the self-contained .NET 10 desktop runtime'
+    }
+    if (Test-Path "$folder/Microsoft.Bcl.AsyncInterfaces.dll") { throw 'Obsolete dependency found' }
+    Write-Host "Verified .NET desktop runtime $($desktop.version)."
+}
+function Get-InstalledApp {
+    Get-Process -Name Translator -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $folder 'Translator.exe')
+}
+function Test-AutomaticLaunch {
+    $process = $null
+    try {
+        for ($i=0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 500
+            $apps = @(Get-InstalledApp)
+            if ($apps.Count -gt 1) { throw 'Multiple copies launched' }
+            if ($apps.Count -eq 1) {
+                $process = $apps[0]
+                if ($process.MainWindowTitle -like '*Model setup*') {
+                    Write-Host 'Automatic launch reached first-run model setup.'
+                    return
+                }
+            }
+        }
+        throw 'Model setup did not open automatically'
+    } finally {
+        if ($process -and !$process.HasExited) {
+            $null = $process.CloseMainWindow()
+            if (!$process.WaitForExit(7000)) { throw 'Setup did not close' }
+        }
+    }
+}
+Invoke-InstallerTest '/i' -VisibleInstall
 try {
+    Test-AutomaticLaunch
+    Test-TranslatorRuntime
     foreach ($name in 'Translator.exe','audio.dll','silero.onnx','engine/llama-server.exe','coreclr.dll','sherpa-onnx-c-api.dll','runtimes/vulkan/win-x64/whisper.dll') {
         if (!(Test-Path (Join-Path $folder $name))) { throw "Missing $name" }
     }
@@ -22,19 +62,6 @@ try {
         [System.Runtime.InteropServices.NativeLibrary]::Free($native)
     }
     if (!(Test-Path $shortcut)) { throw 'Missing Start shortcut' }
-    $process = Start-Process (Join-Path $folder 'Translator.exe') -PassThru
-    try {
-        for ($i=0; $i -lt 30; $i++) {
-            Start-Sleep -Milliseconds 500
-            $process.Refresh()
-            if ($process.HasExited) { throw 'App stopped early' }
-            if ($process.MainWindowTitle -like '*Model setup*') { break }
-        }
-        if ($process.MainWindowTitle -notlike '*Model setup*') { throw 'Setup dialog did not appear' }
-        Write-Host 'Installed app reached first-run model setup.'
-    } finally {
-        if (!$process.HasExited) { $null=$process.CloseMainWindow(); $null=$process.WaitForExit(5000) }
-    }
 } finally { Invoke-InstallerTest '/x' }
 if ((Test-Path $shortcut) -or (Test-Path "$folder/Translator.exe")) { throw 'Uninstall failed' }
 Write-Host 'Uninstall passed.'
@@ -46,6 +73,7 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $UpgradeVersion) {
     }
     $baselines = @{
         '1.4.0' = '12A434EDD0D35B3ACC1ECD75145B79D421EB0B876DE1AD73C832F1D215978A90'
+        '1.4.2' = '4392E2AFA623ABF0FC3DD42158C31C80C2A22849908313A237412763B65F99C1'
         '1.4.1' = '73E4FEB626E16F936D4BEA368B1215BC71E703DC390026089410F0CB4590CFB1'
     }
     $cache = Join-Path $env:LOCALAPPDATA 'Translator/Models'
@@ -62,8 +90,12 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $UpgradeVersion) {
         try {
             if ((Get-InstalledTranslatorVersion) -ne $baseline) { throw 'Incorrect baseline version' }
             [IO.File]::WriteAllText($partial,"fixture-$baseline")
-            Invoke-InstallerTest '/i'
+            $visible = $baseline -eq '1.4.2'
+            Invoke-InstallerTest '/i' -VisibleInstall:$visible
             $installed = $msi
+            if ($visible) { Test-AutomaticLaunch }
+            elseif (Get-InstalledApp) { throw 'Silent upgrade started Translator' }
+            Test-TranslatorRuntime
             if ((Get-InstalledTranslatorVersion) -ne $UpgradeVersion -or !(Test-Path $shortcut)) {
                 throw 'Upgrade failed to update the app or preserve its shortcut'
             }

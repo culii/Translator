@@ -7,7 +7,7 @@ Live English subtitles for audio from a Windows app you choose. Translator autom
 ## Get started
 
 1. Run **Translator-win-x64.msi**. The installer is unsigned, so Windows may show an unknown publisher warning.
-2. Open **Translator** from Start and click **Download**. The models need about 7.2 GB. Allow 10 GB of free space. A Vulkan-capable GPU is recommended.
+2. Translator opens automatically. In **Model setup**, click **Download**. The models need about 7.2 GB. Allow 10 GB of free space. A Vulkan-capable GPU is recommended.
 3. Play your stream or video, click **Select source** and choose the browser or player. **Mute any unwanted browser tabs** because the app captures all audible tabs in that browser.
 
 Translator remembers your selection and reconnects on startup if it finds one matching app. Audio processing stays on your PC. Translator saves no recordings, transcripts or speaker profiles.
@@ -22,8 +22,8 @@ Hover to show controls. Drag to move the overlay or use the bottom-right corner 
 
 ## Updates
 
-Choose **… → Check for updates** and follow the installer prompts. Reopen Translator from Start.
+Choose **… → Check for updates** and follow the installer prompts. Translator reopens automatically. If needed, open it from Start.
 
-**Stuck at model setup?** Close Translator and run the [latest installer](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi) over your existing copy. Reopen it and click **Download**. Leave existing files in place. Setup verifies and reuses complete downloads.
+**Stuck at model setup?** Close Translator and run the [latest installer](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi) over your existing copy. When setup opens, click **Download**. Leave existing files in place. Setup verifies and reuses complete downloads.
 
 [Build from source](BUILDING.md) · [Third-party notices](packaging/notices)

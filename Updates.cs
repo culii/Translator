@@ -77,7 +77,7 @@ partial class Live
             bool local = File.Exists(Path.Combine(AppContext.BaseDirectory,"large.bin"));
             string note = local ? "This will install a separate Start menu copy and leave your development build unchanged."
                 : "Your downloaded models will be reused.";
-            if (MessageBox.Show(this,$"Download v{available.Version} from GitHub and open Windows Installer? Translator will close. Reopen it from Start after installation.\n\n{note}\n\nThe MSI is unsigned. Its SHA-256 will be checked against the GitHub release.",
+            if (MessageBox.Show(this,$"Download v{available.Version} from GitHub and open Windows Installer? Translator will close. The installed app will open automatically after installation.\n\n{note}\n\nThe MSI is unsigned. Its SHA-256 will be checked against the GitHub release.",
                 "Update Translator",MessageBoxButtons.YesNo,MessageBoxIcon.Information) != DialogResult.Yes) return;
             var path = await available.Download();
             if (ended) return;

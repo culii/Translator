@@ -15,6 +15,10 @@
         <RegistryValue Root="HKCU" Key="Software\Translator" Name="StartMenu" Type="integer" Value="1" KeyPath="yes"/>
       </Component>
     </StandardDirectory>
+    <CustomAction Id="LaunchTranslator" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]Translator.exe&quot;" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchTranslator" After="InstallFinalize" Condition="NOT Installed AND NOT REMOVE AND NOT UPGRADINGPRODUCTCODE AND UILevel &gt;= 3" />
+    </InstallExecuteSequence>
     <Feature Id="App">
       <ComponentRef Id="StartMenu"/>
       <ComponentGroupRef Id="Payload"/>
