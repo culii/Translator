@@ -1,6 +1,13 @@
 # Translator
 
-Live English subtitles for Mandarin or English audio from a Windows application you choose. Use it with a livestream, a video or a group conversation. The overlay stays above other windows, automatically colours up to four speakers and can revise a line using the preceding conversation.
+Translator automatically detects speech from one Windows application and displays English subtitles. **Only two language pairs are supported.**
+
+| Spoken language | English subtitles |
+| --- | --- |
+| Mandarin → English | Live translation with optional background revisions |
+| English → English | Direct transcription |
+
+No language switch is needed. Detection runs on short audio windows. Very short phrases, overlapping speech and mid-sentence language changes can cause mistakes. Other languages are unsupported. The overlay stays above other windows and colours up to four speakers.
 
 **[Download Translator for Windows x64](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi)** · [Release notes and SHA-256 checksum](https://github.com/culii/Translator/releases/latest)
 
@@ -12,9 +19,9 @@ Live English subtitles for Mandarin or English audio from a Windows application 
 
 ## Select an application
 
-1. Open your browser or player, such as Firefox, Chrome, Edge, VLC or mpv. Play the Mandarin audio.
+1. Open your browser or player, such as Firefox, Chrome, Edge, VLC or mpv. Play Mandarin or English audio.
 2. Click **Select source** or press Ctrl+O. Search by app name, window title or process ID. Double-click a row or choose **Select source**. The overlay hides while this opaque picker is open.
-3. Open **…** and choose **Mandarin → English** (default) or **English → English** for direct transcription. The choice is saved. English skips the Mandarin context pass. Switching languages clears the captions and keeps learned voices.
+3. Speak or play either language. The detector switches automatically. English captions skip the Mandarin context pass.
 4. Hover over the overlay and click **Select new source** to switch. **… → Stop capture** disconnects. On launch Translator reconnects if exactly one running app matches your last selection. If it is closed or ambiguous, select the app manually. Changing the foreground window does not change capture.
 
 The list shows visible applications and processes with playback sessions. **Playing** means Windows reports an active, unmuted session. It can also appear during silence. **Muted** reflects an active session muted in the Windows mixer. **Idle** apps can be selected before playback. If an app is missing, start playback, then click **Refresh**. Some apps use a separate audio process. Try the entry marked Playing.
@@ -83,7 +90,7 @@ GitHub Actions compiles the Windows audio component, checks speaker assignment, 
 
 ## Components
 
-- [Whisper.net](https://github.com/sandrohanea/whisper.net) and [Whisper models](https://huggingface.co/ggerganov/whisper.cpp) for Large-v3 translation and Medium Mandarin transcription
+- [Whisper.net](https://github.com/sandrohanea/whisper.net) and [Whisper models](https://huggingface.co/ggerganov/whisper.cpp) for Large-v3 language detection, translation and transcription and Medium Mandarin transcription
 - [DPDFNet](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/dpdfnet.html) for noise reduction and [CED Tiny](https://huggingface.co/k2-fsa/sherpa-onnx-ced-tiny-audio-tagging-2024-04-19) for background classification
 - [Silero VAD](https://github.com/snakers4/silero-vad) for background speech detection
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [3D-Speaker](https://github.com/modelscope/3D-Speaker) for voice matching

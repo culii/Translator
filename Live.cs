@@ -10,7 +10,7 @@ partial class Live : Form
     volatile bool connected;
     string sourceName = "";
     string audioStatus = "";
-    void StopSource(string message = "Choose a source to start translating.")
+    void StopSource(string message = "Select a source for Mandarin or English speech.")
     {
         lock(samples)
         {
@@ -27,7 +27,7 @@ partial class Live : Form
         history.Text = "";
         caption.ForeColor = Color.White;
         caption.Text = message;
-        Text = "Translator • Select application";
+        Text = "Translator • Select source";
     }
 
     void StartSource(AppSource app)
@@ -89,22 +89,7 @@ partial class Live : Form
     volatile string timing = "Warming up";
     volatile int revisionMs;
     volatile string state = "loading";
-    volatile bool english = Preference("English",0)!=0;
     volatile bool enabled = true;
-    bool ContextOn => enabled && !english;
-    void Language(bool transcribe)
-    {
-        if (english == transcribe) return;
-        lock(samples)
-        {
-            english = transcribe; epoch++; contextGen++;
-            voices.BeginEpoch(epoch,false);
-            samples.Clear(); silence = voiced = revisionMs = 0; ambient = "";
-            caption.Tag = history.Tag = null; history.Text = ""; caption.ForeColor = Color.White;
-            caption.Text = !connected ? "Choose a source to start translating." : paused ? "Paused" : "Listening…";
-        }
-        Save("English",english?1:0);
-    }
     volatile int contextGen;
     static readonly Color[] Colours = {
         Color.FromArgb(102,224,255), Color.FromArgb(255,202,102),
@@ -122,10 +107,10 @@ partial class Live : Form
     {
         revisionMs = (int)ms;
         text = Subtitles.Dialogue(text);
-        if (ended || generation != contextGen || !ContextOn || text.Length == 0) return;
+        if (ended || generation != contextGen || !enabled || text.Length == 0) return;
         BeginInvoke(() =>
         {
-            if (generation != contextGen || !ContextOn) return;
+            if (generation != contextGen || !enabled) return;
             foreach (var label in new[]{caption,history})
                 if (label.Tag is Subtitle sub && sub.Line == num)
                     PaintLine(label, sub with { Words = text + "  ✓" });
@@ -150,7 +135,7 @@ partial class Live : Form
         {
             if (id == epoch)
             {
-                Text = "Translator • " + sourceName + " • " + audioStatus + " • " + status + " • Context " + (ContextOn ? state : "off");
+                Text = "Translator • " + sourceName + " • " + audioStatus + " • " + status + " • Context " + (enabled ? state : "off");
                 if (speaker == -2 && (!background || !backgroundAllowed)) return;
                 if (next && caption.Tag is Subtitle last && last.Speaker != -2) PaintLine(history, last);
                 if (speaker == -2) backgroundAt=Environment.TickCount64;
@@ -220,9 +205,8 @@ partial class Live : Form
         {
 
             using var f = WhisperFactory.FromPath(Models.PathFor("large.bin"));
-            WhisperProcessorBuilder Settings(bool en=false) => (en ? f.CreateBuilder().WithLanguage("en") : f.CreateBuilder().WithLanguage("zh").WithTranslate()).WithThreads(6).WithNoContext().WithSingleSegment().WithTemperature(0).WithTemperatureInc(0).WithMaxTokensPerSegment(60).WithAudioContextSize(512);
+            WhisperProcessorBuilder Settings() => f.CreateBuilder().WithLanguageDetection().WithTranslate().WithThreads(6).WithNoContext().WithSingleSegment().WithTemperature(0).WithTemperatureInc(0).WithMaxTokensPerSegment(60).WithAudioContextSize(512);
             using var fast = Settings().Build();
-            using var direct = Settings(true).Build();
             using var careful = Settings().WithBeamSearchSamplingStrategy(o => o.WithBeamSize(3)).Build();
             string backend = RuntimeOptions.LoadedLibrary.ToString();
 
@@ -232,16 +216,16 @@ partial class Live : Form
             bool light = false; long prev = 0; bool next = false; int current = -1, lastEpoch = 0;
             while (!ended)
             {
-                if (!contextStarted && ContextOn) { contextStarted=true; _ = Task.Run(context.Start); }
+                if (!contextStarted && enabled) { contextStarted=true; _ = Task.Run(context.Start); }
                 await Task.Delay(50);
-                float[] data; int id, tail, cg; bool final, distant, en;
+                float[] data; int id, tail, cg; bool final, distant;
                 long clock;
                 lock (samples)
                 {
                     id = epoch; cg = contextGen;
                     if (lastEpoch != id) { current = -1; next = false;  lastEpoch = id; }
                     if (paused || !connected) continue;
-                    distant = background; en = english;
+                    distant = background;
                     tail = silence; clock = received - tail;
                     int speech = voiced;
                     if (speech < 3072) continue;
@@ -274,11 +258,18 @@ partial class Live : Form
                 float scale = Math.Min(35, .88f / peak);
                 for (int i = 0; i < data.Length; i++) data[i] *= scale;
                 if (data.Length < 25600) Array.Resize(ref data, 25600);
-                bool refine = !en && final && !distant && !light && end >= 24000;
-                var p = en ? direct : refine ? careful : fast;
+                bool refine = final && !distant && !light && end >= 24000;
+                var p = refine ? careful : fast;
                 var sw = Stopwatch.StartNew(); string line = "";
-                await foreach (var s in p.ProcessAsync(data)) line += s.Text;
-                timing = $"{backend}   ·   {(refine ? "Detail" : "Live")} {sw.ElapsedMilliseconds} ms";
+                string language = "";
+                await foreach (var s in p.ProcessAsync(data))
+                {
+                    if (!Subtitles.Supported(s.Language)) continue;
+                    language = s.Language;
+                    line += s.Text;
+                }
+                bool en = language == "en";
+                timing = $"{backend}   {language.ToUpperInvariant()}   ·   {(refine ? "Detail" : "Live")} {sw.ElapsedMilliseconds} ms";
                 light = sw.ElapsedMilliseconds > 490;
                 if (epoch != id || distant != background) continue;
                 if (!distant) {
@@ -293,7 +284,7 @@ partial class Live : Form
                     revision++;
                     ShowLine(line, "Large-v3 " + (en ? "English" : refine ? "detail" : "live") + " • " + backend + " • " + sw.ElapsedMilliseconds + " ms", id, next, voice, num, revision);
                     previousVoice = voice;
-                    if (final && !light && !distant && ContextOn && epoch == id && contextGen == cg) context.Add(cg, num, voice, line, data);
+                    if (language == "zh" && final && !light && !distant && enabled && epoch == id && contextGen == cg) context.Add(cg, num, voice, line, data);
                     next = false;
                 }
                 if (final) { next = true; current = -1; }
@@ -305,6 +296,7 @@ partial class Live : Form
 
 static class Subtitles
 {
+    public static bool Supported(string language) => language is "en" or "zh";
     // Strip stage directions from either pass while preserving dialogue about music.
     public static string Dialogue(string text)
     {

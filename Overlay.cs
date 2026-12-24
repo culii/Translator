@@ -127,9 +127,7 @@ partial class Live
         Add("Reset voices",()=>Reset(true),connected);
         Add("Stop capture",()=>StopSource(),connected);
         menu.Items.Add(new ToolStripSeparator());
-        Add("Mandarin → English"+Flag(!english),()=>Language(false));
-        Add("English → English"+Flag(english),()=>Language(true));
-        Add("Context revisions"+Flag(ContextOn),()=>{ enabled=!enabled; contextGen++; },!english);
+        Add("Mandarin context revisions"+Flag(enabled),()=>{ enabled=!enabled; contextGen++; });
         Add("Show diagnostics"+Flag(diagnostics),()=>{diagnostics=!diagnostics; Save("Diagnostics",diagnostics?1:0);});
         Add("Background in gaps"+Flag(backgroundAllowed),()=>{ backgroundAllowed=!backgroundAllowed; ambient=""; });
         var opacity = Add("Backdrop    "+shade+"%",()=>{});
@@ -144,7 +142,7 @@ partial class Live
         menu.Items.Add(new ToolStripSeparator());
         Add(updateTitle,()=>_ = CheckUpdates(true),!checking);
         Add("Check at startup"+Flag(autoCheck),()=>{ autoCheck=!autoCheck; Save("Updates",autoCheck?1:0); });
-        Add("Translator "+Updates.Current.ToString(3)+"    ·    "+(ContextOn ? state : "Context off"),()=>
+        Add("Translator "+Updates.Current.ToString(3)+"    ·    "+(enabled ? state : "Context off"),()=>
             MessageBox.Show(this,Text,"Translator details"));
         menu.Show(PointToScreen(new(Width-Px(35),Px(38))),ToolStripDropDownDirection.BelowLeft);
     }
@@ -189,7 +187,7 @@ partial class Live
 
     string Stats()
     {
-        string contextInfo = !ContextOn ? "off" : revisionMs>0 && state=="ready" ? revisionMs+" ms" : state;
+        string contextInfo = !enabled ? "off" : revisionMs>0 && state=="ready" ? revisionMs+" ms" : state;
         string core = $"{timing}   ·   Voice {voices.Milliseconds} ms   ·   Context {contextInfo}";
         return Width>=Px(710) ? $"{sourceName}   ·   {audioStatus}   ·   {core}" : core;
     }

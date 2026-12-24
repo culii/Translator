@@ -27,6 +27,9 @@ if (!$ctx::LosesWording('What the fuck?', 'What the heck?') -or
     $ctx::LosesWording('Nonsense.', 'That is bullshit.')) { throw 'Explicit language regression' }
 Write-Host 'Speaker and subtitle checks passed.'
 $lines=$assembly.GetType('Subtitles',$true)
+if (!$lines::Supported('zh') -or !$lines::Supported('en') -or $lines::Supported('ja') -or $lines::Supported('')) {
+    throw 'Only Mandarin and English inputs are supported'
+}
 if ($lines::Dialogue('♪ [Background music playing] Hello!') -cne 'Hello!' -or
     $lines::Dialogue('(music) [laughter]') -ne '' -or
     $lines::Dialogue('I love music.') -cne 'I love music.') { throw 'Stage direction regression' }
