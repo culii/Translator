@@ -1,5 +1,5 @@
-Download **Translator-win-x64.msi** on Windows 11 x64. Close the old version, run the installer, then open **Translator** from Start. The installer is unsigned. Updates reuse verified models. New installations download about 7.2 GB on first launch.
+**Four automatic speaker colours.** Translator learns up to four voices from the selected Windows application. A is cyan, B gold, C mint and D lavender. White means the match is uncertain. Background checks can correct recent labels. Use **Reset voices** between conversations. No voice profiles are saved to disk.
 
-Click **Select application** and choose the browser, media player or other running app you want to translate. Translator follows the chosen application until you stop, switch sources or the app exits. All audible browser tabs in that process tree can contribute. Mute unwanted tabs.
+The context model now aims to preserve explicit language. Revisions with masking or missing detected profanity leave the draft in place. Translation and speaker recognition can still make mistakes.
 
-Native Windows application audio replaces tab sharing and the Firefox helper. No browser setup is needed. See the [guide](https://github.com/culii/Translator#select-an-application) for troubleshooting.
+Close Translator and run **Translator-win-x64.msi** on Windows 11 x64. The unsigned installer includes the speech detector and reuses verified models. A new installation downloads about 7.2 GB on first launch. See the [guide](https://github.com/culii/Translator#read-the-captions).

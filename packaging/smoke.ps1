@@ -9,7 +9,7 @@ function Invoke-InstallerTest($operation) {
 }
 Invoke-InstallerTest '/i'
 try {
-    foreach ($name in 'Translator.exe','audio.dll','engine/llama-server.exe','coreclr.dll','sherpa-onnx-c-api.dll','runtimes/vulkan/win-x64/whisper.dll') {
+    foreach ($name in 'Translator.exe','audio.dll','silero.onnx','engine/llama-server.exe','coreclr.dll','sherpa-onnx-c-api.dll','runtimes/vulkan/win-x64/whisper.dll') {
         if (!(Test-Path (Join-Path $folder $name))) { throw "Missing $name" }
     }
     $native = [System.Runtime.InteropServices.NativeLibrary]::Load((Join-Path $folder 'audio.dll'))

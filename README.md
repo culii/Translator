@@ -1,6 +1,6 @@
 # Translator
 
-Live English subtitles for Mandarin audio from a Windows application you choose. Use it with a livestream, a video or a two-person conversation. The overlay stays above the browser, colours each speaker and can revise a line using the preceding conversation.
+Live English subtitles for Mandarin audio from a Windows application you choose. Use it with a livestream, a video or a group conversation. The overlay stays above other windows, automatically colours up to four speakers and can revise a line using the preceding conversation.
 
 **[Download Translator for Windows x64](https://github.com/culii/Translator/releases/latest/download/Translator-win-x64.msi)** · [Release notes and SHA-256 checksum](https://github.com/culii/Translator/releases/latest)
 
@@ -27,18 +27,28 @@ Translator uses Windows WASAPI process loopback. It captures the selected proces
 
 | Control or indicator | What it does |
 | --- | --- |
-| Cyan A / gold B | Automatically matches two voices. White means the match is uncertain. |
-| Learn A / Learn B | After someone speaks alone for three seconds, click their button. It uses the **previous** three seconds. Repeat for the other person. Retry if the sample was unclear. |
-| Reset voices | Clears learned voices. Changing the selected application or closing the app also clears them. |
+| A · cyan / B · gold / C · mint / D · lavender | Voices are assigned in the order they are confirmed. Grey letters are unused slots, coloured letters are learned voices and a filled letter marks the current caption. |
+| White subtitle | The voice is new or uncertain. Playback and captions continue while the app checks the match. |
+| Reset voices | Clears all four profiles and the current captions. Use this when the conversation changes. Switching applications, stopping or closing the app also resets voices. Pause keeps the profiles. |
 | Context on / off | Toggles background revisions. The first translation appears without waiting for the context model. Both passes share hardware, so heavy GPU use can affect latency. |
 | ✓ | The context model returned a subtitle. It may still contain mistakes. |
 | Pause | Stops adding samples to the caption buffer. Click **Resume** to continue with the same application or **Stop** to disconnect. |
 
-The app estimates who is speaking. It does not identify people by name. Overlapping voices, music, slang and very short replies can cause mistakes. The context model checks the English draft against a Mandarin transcript and up to four previous turns. A late result can update its own visible line but cannot replace a newer one.
+### How voice matching works
+
+No manual training is required. The first caption uses a short voice sample. A background worker checks for speech, compares the beginning and end of the sample and can correct a visible speaker label. Learning a colour takes at least two consistent samples separated in time. Each colour has a fixed reference and a slowly adapting profile. Only strong matches update it.
+
+Returning speakers can keep their colours across pauses. The app never adds a fifth slot or evicts a confirmed voice to make room. An unfamiliar voice may stay white. Similar voices, music, laughter, rapid interruptions and simultaneous speech can still cause incorrect matches. Translator cannot separate overlapping voices or identify people by name.
+
+### Translation and language
+
+The context model checks the English draft against a Mandarin transcript and up to four previous turns. A late result can update its own visible line but cannot replace a newer one. Translator does not censor profanity. The model is asked to preserve the speaker's tone, including explicit language. If a revision adds masking or drops detected profanity, the draft stays visible. Either model can still mishear, omit or soften a phrase.
 
 ## Privacy and storage
 
 Audio capture starts only after you select an application. The app does not record the whole desktop. The translation models run locally. The context engine listens on a loopback address with a per-session key. Translator keeps recent audio, voice features and dialogue in memory. It does not save audio, transcripts or voice profiles.
+
+Listening longer does not create a growing voice database. Four reference profiles, four adaptive profiles and up to four unconfirmed examples are kept in RAM. The input buffer holds at most ten seconds and the background work queues are bounded. Model downloads, partial downloads, updates and system caches can use disk space independently of conversation length.
 
 The installer places the program in `%LOCALAPPDATA%\Programs\Translator`. Verified AI models stay in `%LOCALAPPDATA%\Translator\Models` so updates can reuse them. To uninstall, close the app and remove **Translator** in Windows Settings → Apps → Installed apps. To reclaim the model space too, remove that Models folder after uninstalling.
 
@@ -55,17 +65,18 @@ For development, install PowerShell 7, the .NET 8 SDK and Visual Studio Build To
 ./dist/Translator.exe
 ```
 
-The source build downloads models into dist. The packaged build uses a separate per-user cache. The model manifest lists direct URLs and SHA-256 hashes.
+The source build downloads models into dist. The small Silero speech detector is bundled with the installer. Packaging clears its own temporary staging folder on exit, including failed builds. Existing models and other project files are left alone. The packaged build uses a separate per-user cache. The model manifest lists direct URLs and SHA-256 hashes.
 
 ## Publish a release
 
-Maintainers can push tested changes to main, then select **Actions → Windows installer → Run workflow** on main. Enter a new three-part version such as `1.2.1` without a leading v. Alternatively, push a new tag such as `v1.2.1`. Use one method per version. A regular push to main does not publish an installer.
+Maintainers can push tested changes to main, then select **Actions → Windows installer → Run workflow** on main. Enter a new three-part version such as `1.3.1` without a leading v. Alternatively, push a new tag such as `v1.3.1`. Use one method per version. A regular push to main does not publish an installer.
 
-GitHub Actions compiles the Windows audio component, builds a self-contained x64 MSI, checks installation and removal on a clean runner, and publishes the installer and its SHA-256 checksum. No local compilation is required. To package locally, install the Visual Studio C++ build tools with the x64 CRT redistributable files, then run `./packaging/build.ps1 -Version 1.2.1` in PowerShell 7. The output is in release. The smoke test installs and uninstalls the app and is intended only for a clean test account.
+GitHub Actions compiles the Windows audio component, checks speaker assignment, reset and subtitle wording, builds a self-contained x64 MSI, checks installation and removal on a clean runner, and publishes the installer and its SHA-256 checksum. No local compilation is required. To package locally, install the Visual Studio C++ build tools with the x64 CRT redistributable files, then run `./packaging/build.ps1 -Version 1.3.1` in PowerShell 7. The output is in release. The smoke test installs and uninstalls the app and is intended only for a clean test account.
 
 ## Components
 
 - [Whisper.net](https://github.com/sandrohanea/whisper.net) and [Whisper models](https://huggingface.co/ggerganov/whisper.cpp) for Large-v3 translation and Medium Mandarin transcription
+- [Silero VAD](https://github.com/snakers4/silero-vad) for background speech detection
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [3D-Speaker](https://github.com/modelscope/3D-Speaker) for voice matching
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) and [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) for contextual revisions
 

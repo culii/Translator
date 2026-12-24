@@ -21,12 +21,12 @@ class Live : Form
             connected = false;
             paused = false;
             epoch++; contextGen++; reset++;
-            recent.Clear(); samples.Clear(); silence = 0; learn = -1; clip = null;
+            samples.Clear(); silence = 0;
         }
         sourceName = audioStatus = "";
         pause.Text = "Pause";
-        stop.Enabled = pause.Enabled = a.Enabled = b.Enabled = false;
-        a.Text = "Learn A"; b.Text = "Learn B";
+        stop.Enabled = pause.Enabled = false;
+        Indicators(0, -1);
         caption.Tag = history.Tag = null;
         history.Text = "";
         caption.ForeColor = Color.White;
@@ -42,7 +42,7 @@ class Live : Form
         var session = new CancellationTokenSource();
         var token = session.Token;
         lock(samples) { capture = session; connected = true; }
-        stop.Enabled = pause.Enabled = a.Enabled = b.Enabled = true;
+        stop.Enabled = pause.Enabled = true;
         _ = Task.Run(() => {
             string message = app.Name + " closed. Select another application.";
             try {
@@ -67,36 +67,65 @@ class Live : Form
     }
     Label caption = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Loading conversation model...", Font = new Font("Segoe UI", 17, FontStyle.Bold), AutoEllipsis = true };
     Label history = new() { Dock = DockStyle.Top, Height = 57, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.LightSteelBlue, Font = new Font("Segoe UI", 13), AutoEllipsis = true };
-    List<float> samples = new(), recent = new();
+    List<float> samples = new();
     ContextEngine context = new();
     volatile string state = "loading";
     volatile bool enabled = true;
     volatile int contextGen;
-    int learn = -1;
-    float[] clip;
-    Button a = new() { Text = "Learn A", ForeColor = Color.FromArgb(102, 224, 255) }, b = new() { Text = "Learn B", ForeColor = Color.FromArgb(255, 202, 102) };
-    void Learn(int k)
+    static readonly Color[] Colours = {
+        Color.FromArgb(102,224,255), Color.FromArgb(255,202,102),
+        Color.FromArgb(121,240,182), Color.FromArgb(203,169,255)
+    };
+    readonly Label[] dots = Enumerable.Range(0, VoiceBank.Limit).Select(i => new Label {
+        AutoSize=false, TextAlign=ContentAlignment.MiddleCenter, Width=30, Height=24,
+        Font=new Font("Segoe UI",10,FontStyle.Bold), Text=VoiceBank.Name(i), Margin=new Padding(1)
+    }).ToArray();
+    int known;
+    void Indicators(int count, int active)
     {
-        lock (samples)
+        known = count;
+        for (int i = 0; i < dots.Length; i++)
         {
-            if (paused || !connected) return;
-            clip = recent.ToArray(); learn = k;
-            (k == 0 ? a : b).Text = "Checking";
+            dots[i].ForeColor = i == active ? BackColor : i < count ? Colours[i] : Color.Gray;
+            dots[i].BackColor = i == active ? Colours[i] : BackColor;
         }
+    }
+    record Subtitle(int Line, int Revision, int Speaker, string Words);
+    static void PaintLine(Label label, Subtitle sub)
+    {
+        label.Tag = sub;
+        label.ForeColor = sub.Speaker < 0 ? Color.White : Colours[sub.Speaker];
+        label.Text = sub.Speaker < 0 ? sub.Words : VoiceBank.Name(sub.Speaker) + "   " + sub.Words;
+    }
+    void Verified(Voices.Result result)
+    {
+        if (ended || !IsHandleCreated) return;
+        try {
+            BeginInvoke(() => {
+                var job = result.Input;
+                if (ended || job.Epoch != epoch) return;
+                foreach (var label in new[]{caption,history})
+                {
+                    if (label.Tag is not Subtitle sub) continue;
+                    bool exact = sub.Line == job.Line && sub.Revision == job.Revision;
+                    bool newlyKnown = sub.Line == result.Earlier && sub.Speaker < 0 && sub.Line != job.Line;
+                    if (exact || newlyKnown) PaintLine(label, sub with { Speaker = result.Speaker });
+                }
+                Indicators(result.Count, (caption.Tag as Subtitle)?.Speaker ?? -1);
+            });
+        } catch (InvalidOperationException) { }
     }
     void Review(int generation, int num, string text, long ms)
     {
-        if (ended || generation != contextGen || !enabled) return;
+        if (ended || generation != contextGen || !enabled || text.Length == 0) return;
         BeginInvoke(() =>
         {
-            if (generation != contextGen || !enabled || text.Length == 0) return;
-            var label = Equals(caption.Tag, num) ? caption : Equals(history.Tag, num) ? history : null;
-            if (label == null) return;
-            string prefix = label.Text.StartsWith("A   ") ? "A   " : label.Text.StartsWith("B   ") ? "B   " : "";
-            label.Text = prefix + text + "  ✓";
+            if (generation != contextGen || !enabled) return;
+            foreach (var label in new[]{caption,history})
+                if (label.Tag is Subtitle sub && sub.Line == num)
+                    PaintLine(label, sub with { Words = text + "  ✓" });
         });
     }
-
     volatile bool paused, ended;
     int epoch, silence, reset;
     long received;
@@ -107,12 +136,14 @@ class Live : Form
         var r = Screen.PrimaryScreen.WorkingArea;
         Bounds = new Rectangle(r.Left + r.Width / 7, r.Bottom - 295, r.Width * 5 / 7, 253);
         MinimumSize = new Size(540, 240);
-        pause.Click += (_, _) => { lock (samples) { paused = !paused; caption.Tag = null; epoch++; contextGen++; learn = -1; recent.Clear(); samples.Clear(); silence = 0; pause.Text = paused ? "Resume" : "Pause"; history.Text = ""; caption.Text = paused ? "Paused" : "Listening..."; } };
-        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 142, RowCount = 7, ColumnCount = 1 };
-        for (int j = 0; j < 7; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 7));
+        pause.Click += (_, _) => { lock (samples) { paused = !paused; caption.Tag = history.Tag = null; Indicators(known, -1); epoch++; contextGen++; samples.Clear(); silence = 0; pause.Text = paused ? "Resume" : "Pause"; history.Text = ""; caption.Text = paused ? "Paused" : "Listening..."; } };
+        var panel = new TableLayoutPanel { Dock = DockStyle.Right, Width = 142, RowCount = 6, ColumnCount = 1 };
+        for (int j = 0; j < 6; j++) panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 6));
         var clear = new Button { Text = "Reset voices", Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat };
-        clear.Click += (_, _) => { if (!connected) return; lock (samples) { epoch++; reset++; contextGen++; a.Text = "Learn A"; b.Text = "Learn B"; learn = -1; recent.Clear(); samples.Clear(); silence = 0; caption.Tag = null; history.Text = ""; caption.ForeColor = Color.White; caption.Text = paused ? "Paused" : "Learning voices..."; } };
-        a.Click += (_, _) => Learn(0); b.Click += (_, _) => Learn(1);
+        clear.Click += (_, _) => { if (!connected) return; lock (samples) { epoch++; reset++; contextGen++; Indicators(0, -1); samples.Clear(); silence = 0; caption.Tag = history.Tag = null; history.Text = ""; caption.ForeColor = Color.White; caption.Text = paused ? "Paused" : "Learning voices..."; } };
+        var bar = new FlowLayoutPanel { Dock=DockStyle.Fill, WrapContents=false, Padding=new Padding(2,1,0,0) };
+        bar.Controls.AddRange(dots);
+        panel.Controls.Add(bar);
         var toggle = new Button { Text = "Context on" };
         toggle.Click += (_, _) => { enabled = !enabled; contextGen++; toggle.Text = enabled ? "Context on" : "Context off"; };
         select.Click += (_, _) => {
@@ -121,25 +152,25 @@ class Live : Form
                 StartSource(app);
         };
         stop.Click += (_, _) => StopSource();
-        foreach (var btn in new[] { select, stop, pause, a, b, clear, toggle }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
+        foreach (var btn in new[] { select, stop, pause, clear, toggle }) { btn.Dock = DockStyle.Fill; btn.FlatStyle = FlatStyle.Flat; btn.Margin = new Padding(1); panel.Controls.Add(btn); }
         context.Result = Review; context.State = x => state = x;
-        var tips = new ToolTip(); tips.SetToolTip(a, "Use the last 3 seconds of clear speech for A"); tips.SetToolTip(b, "Use the last 3 seconds of clear speech for B");
+        var tips = new ToolTip();
+        foreach (var dot in dots) tips.SetToolTip(dot, "Grey = learning, colour = known, filled = current caption");
         Controls.Add(caption); Controls.Add(history); Controls.Add(panel);
         FormClosing += (_, _) => { ended = true; capture?.Cancel(); context.Dispose(); };
         StopSource();
         Shown += (_, _) => Task.Run(Run);
     }
-    void ShowLine(string line, string status, int id, bool next = false, int speaker = -1, int num = -1)
+    void ShowLine(string line, string status, int id, bool next = false, int speaker = -1, int num = -1, int revision = 0)
     {
         if (!ended) BeginInvoke(() =>
         {
             if (id == epoch)
             {
                 Text = "Translator • " + sourceName + " • " + audioStatus + " • " + status + " • Context " + (enabled ? state : "off");
-                if (next && caption.Tag != null) { history.Tag = caption.Tag; history.Text = caption.Text; history.ForeColor = caption.ForeColor; }
-                caption.ForeColor = speaker == 0 ? Color.FromArgb(102, 224, 255) : speaker == 1 ? Color.FromArgb(255, 202, 102) : Color.White;
-                if (speaker >= 0) line = (speaker == 0 ? "A   " : "B   ") + line;
-                if (line != null) { caption.Text = line; caption.Tag = num; }
+                if (next && caption.Tag is Subtitle last) PaintLine(history, last);
+                PaintLine(caption, new Subtitle(num, revision, speaker, line));
+                Indicators(Math.Max(known, speaker + 1), speaker);
             }
         });
     }
@@ -150,8 +181,8 @@ class Live : Form
         {
             if (capture != session || paused || ended || !connected) return;
             double power = 0;
-            foreach (short x in b) { float y = x / 32768f; power += y * y; samples.Add(y); recent.Add(y); }
-            if (recent.Count > 48000) recent.RemoveRange(0, recent.Count - 48000);
+            foreach (short x in b) { float y = x / 32768f; power += y * y; samples.Add(y);  }
+
             if (power > n * .000004) { silence = 0; } else silence += n;
             if (silence >= samples.Count && samples.Count > 4800) { samples.RemoveRange(0, samples.Count - 4800); silence = 4800; }
             if (samples.Count > 160000) samples.RemoveRange(0, samples.Count - 160000);
@@ -163,7 +194,7 @@ class Live : Form
     {
         try
         {
-            using var voices = new Voices();
+            using var voices = new Voices(Verified);
             using var f = WhisperFactory.FromPath(Models.PathFor("large.bin"));
             WhisperProcessorBuilder Settings() => f.CreateBuilder().WithLanguage("zh").WithTranslate().WithThreads(6).WithNoContext().WithSingleSegment().WithTemperature(0).WithTemperatureInc(0).WithMaxTokensPerSegment(60).WithAudioContextSize(512);
             using var fast = Settings().Build();
@@ -172,27 +203,21 @@ class Live : Form
 
             foreach (var warm in new[] { fast, careful }) { await foreach (var segment in warm.ProcessAsync(new float[25600])) { } }
             _ = Task.Run(context.Start);
-            int num = 0, previousVoice = -1; string previousLine = null; float[] previousData = null;
+            int num = 0, revision = 0, previousVoice = -1; string previousLine = null; float[] previousData = null;
             bool light = false; long prev = 0; bool next = false; int current = -1, gen = 0, lastEpoch = 0;
             while (!ended)
             {
                 await Task.Delay(50);
                 float[] data; int id, tail, cg; bool final;
-                int k, learnEpoch; float[] example;
-                lock (samples) { learnEpoch = epoch; k = learn; example = clip; learn = -1; clip = null; }
-                if (k >= 0)
-                {
-                    bool ok = example.Length >= 44000 && example.Max(x => Math.Abs(x)) > .005 && voices.Learn(example, k);
-                    if (ok) { current = -1; next = true; previousLine = null; contextGen++; }
-                    BeginInvoke(() => { if (learnEpoch != epoch) return; var key = k == 0 ? "A" : "B"; (k == 0 ? a : b).Text = ok ? key + " locked" : "Retry " + key; });
-                }
+                long clock;
                 lock (samples)
                 {
-                    if (gen != reset) { voices.Clear(); gen = reset; }
-                    if (paused || !connected) continue;
+                    if (lastEpoch != epoch || gen != reset) voices.BeginEpoch(epoch, gen != reset);
+                    gen = reset;
                     id = epoch; cg = contextGen;
-                    if (lastEpoch != id) { current = -1; next = false; previousLine = null; lastEpoch = id; }
-                    tail = silence;
+                    if (lastEpoch != id) { previousData = null; current = -1; next = false; previousLine = null; lastEpoch = id; }
+                    if (paused || !connected) continue;
+                    tail = silence; clock = received - tail;
                     int speech = samples.Count - silence;
                     final = (speech >= 8200 && silence >= 6400) || samples.Count >= 120000;
                     if (!final && (samples.Count < 17600 || speech < 7000 || received - prev < 12000 || silence > 6400)) continue;
@@ -201,7 +226,7 @@ class Live : Form
                 }
                 var timer = Stopwatch.StartNew();
                 int end = Math.Max(0, data.Length - tail);
-                var voice = voices.Match(data[Math.Max(0, end - 23200)..end], current);
+                var (voice, vector) = voices.Match(data[Math.Max(0, end - 23200)..end], current);
                 if (current >= 0 && voice >= 0 && current != voice && end > 26000)
                 {
                     int cut = end - 16640; double lowest = double.MaxValue;
@@ -214,10 +239,11 @@ class Live : Form
                     if (!final) lock (samples) { if (epoch == id && samples.Count >= cut) samples.RemoveRange(0, cut); }
                     if (id == epoch && enabled && previousLine != null && !next) context.Add(cg, num, previousVoice, previousLine, previousData);
                     previousLine = null;
-                    data = data[cut..]; next = true;
+                    data = data[cut..]; end -= cut; next = true;
                 }
                 if (voice >= 0) current = voice;
                 long voiceMs = timer.ElapsedMilliseconds;
+                float[] checkAudio = data[Math.Max(0, end - 40000)..end];
                 float peak = data.Max(x => Math.Abs(x)); if (peak < .004) { if (final) current = -1; continue; }
                 float scale = Math.Min(35, .88f / peak);
                 for (int i = 0; i < data.Length; i++) data[i] *= scale;
@@ -228,10 +254,13 @@ class Live : Form
                 await foreach (var s in p.ProcessAsync(data)) line += s.Text;
                 light = sw.ElapsedMilliseconds > 665;
                 line = Regex.Replace(line.Trim(), @"(.{5,}?)((?:\s*\1){2,})", "$1", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
-                if (line.Length > 0 && !Regex.IsMatch(line, @"^([\[(].*[\])]|[.?!\s]+)$"))
+                if (line.Length > 0 && !Regex.IsMatch(line, @"^([\[(](?:music|silence|applause|laughter|inaudible|noise)[\])]|[.?!\s]+)$", RegexOptions.IgnoreCase))
                 {
                     if (next || num == 0) num++;
-                    ShowLine(line, "Large-v3 " + (refine ? "detail" : "live") + " • " + backend + " • " + sw.ElapsedMilliseconds + " ms + voice " + voiceMs + " ms • " + (voice < 0 ? "?" : voice == 0 ? "A" : "B"), id, next, voice, num);
+                    revision++;
+                    ShowLine(line, "Large-v3 " + (refine ? "detail" : "live") + " • " + backend + " • " + sw.ElapsedMilliseconds + " ms + voice " + voiceMs + " ms", id, next, voice, num, revision);
+                    if (epoch == id && vector != null)
+                        voices.Submit(new(id, num, revision, voice, clock, vector, checkAudio));
                     previousLine = line; previousVoice = voice; previousData = data;
                     if (final && enabled && epoch == id && contextGen == cg) context.Add(cg, num, voice, line, data);
                     next = false;
