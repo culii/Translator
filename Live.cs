@@ -47,14 +47,17 @@ partial class Live : Form
                     SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
                 var process = Task.Run(async () => {
                     int generation = -1;
+                    void Send(float[] frame,bool speech,bool strong,float[] raw,bool rawSpeech) =>
+                        Input(frame,speech,strong,generation,scene.Latest,raw,rawSpeech);
+                    Action<float[],bool,bool,float[],bool> send = Send;
                     try {
                         await foreach (var block in blocks.Reader.ReadAllAsync())
                         {
                             if (block.id != epoch || paused || token.IsCancellationRequested) continue;
                             if (generation != block.id) { front.Reset(); generation = block.id; }
-                            scene.Feed(block.id, Array.ConvertAll(block.pcm, x => x / 32768f));
-                            var reading = scene.Latest;
-                            front.Feed(block.pcm, (frame,speech,strong,raw) => Input(frame,speech,strong,block.id,reading,raw));
+                            var pcm = Array.ConvertAll(block.pcm, x => x / 32768f);
+                            scene.Feed(block.id,pcm);
+                            front.Feed(pcm,backgroundAllowed,send);
                         }
                     } catch { session.Cancel(); throw; }
                 });
@@ -198,7 +201,9 @@ partial class Live : Form
     long lastSpeech, backgroundAt;
     long sessionStart, lastMain, lastCheck, lastVoiced, lastWeak;
     int voiced;
-    readonly List<float> voiceWindow = new();
+    readonly VoiceWindow voiceWindow = new();
+    readonly GapTracker gaps = new();
+    long nextDecode;
     // One wakeup is enough. When inference is busy the next pass reads the newest audio.
     readonly SemaphoreSlim audioReady = new(0, 1);
     // One bounded ring for a second listening pass. No originals are saved.
@@ -207,7 +212,12 @@ partial class Live : Form
     // Decode at a short pause, but keep the audio until the pause is confirmed.
     const int PreviewPause = 3584, ConfirmPause = 8192;
     long previewEnd = -1, confirmedEnd = -1;
-    void Input(float[] frame, bool speech, bool strong, int id, Scene.Reading reading, float[] raw)
+    int DecodeLimit => singing ? 80000 : 120000;
+    bool ReadyToDecode() => voiced >= 3072 && previewEnd < 0 &&
+        (silence >= PreviewPause || samples.Count >= DecodeLimit ||
+         silence == 0 && voiced >= 5632 && samples.Count >= (singing ? 24000 : 12288) && received >= nextDecode);
+
+    void Input(float[] frame, bool speech, bool strong, int id, Scene.Reading reading, float[] raw, bool rawSpeech)
     {
         lock (samples)
         {
@@ -215,7 +225,7 @@ partial class Live : Form
             if (inputEpoch != id)
             {
                 sessionStart = lastMain = received; lastCheck = received; lastVoiced = lastWeak = received-40000; inputEpoch = id;
-                lastSynthetic = -1;
+                lastSynthetic = -1; gaps.Clear(); nextDecode = 0;
                 background = singing = false; voiced = 0; previewEnd = confirmedEnd = -1; voiceWindow.Clear();
             }
             int offset = (int)(received % original.Length);
@@ -225,40 +235,59 @@ partial class Live : Form
             received += frame.Length;
             string detected = reading?.Id == id && reading.Votes >= 2 ? reading.Label : "";
             // A familiar voice wins over the scene classifier, even over music.
-            bool familiar = voices.Read(id,received,received - 32000)?.Speaker >= 0;
-            bool main = speech && (familiar || (strong && detected == ""));
+            bool familiar = speech && (!strong || detected != "") &&
+                voices.Speaker(id,received,Math.Max(sessionStart,received-32000)) >= 0;
+            bool main = GapTracker.IsDialogue(speech,strong,familiar,detected,reading?.Dialogue ?? 0);
             if (reading?.Id == id && reading.Synthetic) Interlocked.Exchange(ref lastSynthetic,received);
-            if (main) Interlocked.Exchange(ref lastMain,received);
-            bool gap = !main && received - lastMain > 17600 && backgroundAllowed;
+            if (main)
+            {
+                Interlocked.Exchange(ref lastMain,received);
+                Interlocked.Exchange(ref lastSpeech,Environment.TickCount64);
+            }
+            bool allowed = backgroundAllowed;
+            bool weak = !main && allowed && (speech || rawSpeech);
+            bool gap = allowed && received-lastMain >= GapTracker.Delay;
             bool song = gap && (detected == "Singing" ||
-                (detected == "Music" && (speech || reading.Vocals)));
-            bool distant = (speech && gap) || song;
+                (detected == "Music" && (reading.Vocals || speech)));
+            // Keep a pending foreground final intact even if recognition falls behind.
+            bool waiting = !background && voiced >= 3072;
+            bool candidate = gaps.Track(received,lastMain,frame.Length,allowed,weak,waiting);
+            bool distant = gap && !waiting && (song || weak || (!background && candidate));
             ambient = gap ? detected : "";
-            if (main) Interlocked.Exchange(ref lastSpeech,Environment.TickCount64);
             if ((main && background) || (distant && (!background || song != singing)))
             {
+                bool returning = main && background;
+                nextDecode = 0;
                 samples.Clear(); silence = voiced = 0; background = distant; singing = song;
                 previewEnd = -1;
-                if (song)
+                if (returning)
                 {
-                    // Recover the start of a vocal phrase while the classifier was voting.
-                    long begin = Math.Max(Math.Max(lastMain, sessionStart),received - 25600);
-                    int prior = (int)(received - raw.Length - begin);
-                    if (prior > 0) { samples.AddRange(OriginalWindow(begin,prior)); voiced = prior; }
+                    // Restore the onset from clean audio, before the VAD opened.
+                    samples.AddRange(voiceWindow.Tail(familiar && !strong ? 19200 : 4608));
                 }
+                else
+                {
+                    long onset = song ? received-25600 : gaps.Start-4608;
+                    long begin = Math.Max(Math.Max(lastMain,sessionStart),Math.Max(received-32000,onset));
+                    int prior = (int)(received-raw.Length-begin);
+                    if (prior > 0) {
+                        samples.AddRange(OriginalWindow(begin,prior));
+                        voiced = song ? prior : Math.Min(prior,gaps.Samples-(weak ? frame.Length : 0));
+                        if (!weak && !song) silence = (int)(received-raw.Length-gaps.End);
+                    }
+                }
+                gaps.Clear();
             }
-            bool use = main || distant;
-            samples.AddRange(singing ? raw : frame);
+            bool use = main || (distant && (weak || song));
+            samples.AddRange(background ? raw : frame);
             if (use) { silence = 0; voiced += frame.Length; previewEnd = -1; }
             else silence += frame.Length;
             if (speech) lastVoiced = received;
-            if (speech && (!strong || detected != "")) lastWeak = received;
-            voiceWindow.AddRange(frame);
-            int keep = received - lastVoiced > 6400 ? 4608 : 40000;
-            if (voiceWindow.Count > keep) voiceWindow.RemoveRange(0, voiceWindow.Count - keep);
+            if (speech && !main) lastWeak = received;
+            voiceWindow.Push(frame,received - lastVoiced > 6400 ? 4608 : 40000);
             if (speech && voiceWindow.Count >= 11200 && received - lastCheck >= 6400)
             {
-                voices.Submit(new(id, received, voiceWindow.ToArray(), received - lastWeak >= 9600));
+                voices.Submit(new(id, received, voiceWindow.Tail(), received - lastWeak >= 9600));
                 lastCheck = received;
             }
             bool confirmed = silence >= ConfirmPause && previewEnd == received - silence;
@@ -273,7 +302,7 @@ partial class Live : Form
                 samples.RemoveRange(0, samples.Count - 5120); silence = 5120; voiced = 0;
             }
             if (samples.Count > 144000) samples.RemoveRange(0, samples.Count - 144000);
-            if ((voiced >= 3072 || confirmed) && audioReady.CurrentCount == 0) audioReady.Release();
+            if ((ReadyToDecode() || confirmed) && audioReady.CurrentCount == 0) audioReady.Release();
         }
     }
 
@@ -313,7 +342,7 @@ partial class Live : Form
             await foreach (var segment in opening.ProcessAsync(new float[25600])) { }
             bool contextStarted = false;
             int num = 0, revision = 0, previousVoice = -1;
-            bool light = false; long prev = 0; bool next = false; int current = -1, lastEpoch = 0;
+            bool light = false, next = false; int current = -1, lastEpoch = 0;
             string lastLanguage = "";
             int confirmations = 0;
             long detectedAt = 0;
@@ -331,7 +360,7 @@ partial class Live : Form
                 {
                     id = epoch; cg = contextGen;
                     if (lastEpoch != id) {
-                        current = previousVoice = -1; next = false; lastEpoch = id; confirmations = 0; prev = 0;
+                        current = previousVoice = -1; next = false; lastEpoch = id; confirmations = 0;
                         pending = -1; delayedFinish = null; turnHadHuman = turnHadPrompt = false;
                     }
                     if (paused || !connected) continue;
@@ -343,23 +372,20 @@ partial class Live : Form
                     }
                     distant = background; lyrics = singing;
                     tail = silence; clock = received - tail;
-                    int speech = voiced;
-                    if (speech < 3072) continue;
-                    if (previewEnd == clock) continue;
+                    if (!ReadyToDecode()) continue;
                     if (pending >= 0 && pending != clock) { delayedFinish = null; pending = -1; }
-                    int limit = lyrics ? 80000 : 120000;
+                    int limit = DecodeLimit;
                     final = silence >= PreviewPause || samples.Count >= limit;
                     preview = final && silence < ConfirmPause && samples.Count < limit;
-                    if (!final && (samples.Count < (lyrics ? 24000 : 12288) || speech < 5632 || received - prev < (distant ? 10240 : 6656) || silence != 0)) continue;
-                    prev = received; data = samples.ToArray();
+                    nextDecode = received + (distant ? 10240 : 6656);
+                    data = samples.ToArray();
                     if (preview) pending = previewEnd = clock;
                     else if (final) { samples.Clear(); silence = voiced = 0; }
                 }
 
                 int end = Math.Max(0, data.Length - tail);
                 long start = clock - end;
-                var match = distant ? null : voices.Read(id,clock,start);
-                int voice = lyrics ? -3 : distant ? -2 : match?.Speaker ?? -1;
+                int voice = lyrics ? -3 : distant ? -2 : voices.Speaker(id,clock,start);
                 if (distant != (previousVoice <= -2) || lyrics != (previousVoice == -3)) { current = -1; next = num > 0;  }
                 if (current >= 0 && voice >= 0 && current != voice) confirmations = 0;
                 if (current >= 0 && voice >= 0 && current != voice && end > 26000)
@@ -378,7 +404,9 @@ partial class Live : Form
                     data = data[cut..]; end -= cut; next = true;
                 }
                 if (voice >= 0) current = voice;
-                float peak = data.Max(x => Math.Abs(x)); if (peak < .004) { if (final) current = -1; continue; }
+                float peak = 0;
+                foreach (float sample in data) peak = Math.Max(peak,Math.Abs(sample));
+                if (peak < .001) { if (final) current = -1; continue; }
                 float scale = Math.Min(35, .88f / peak);
                 for (int i = 0; i < data.Length; i++) data[i] *= scale;
                 if (data.Length < 25600) Array.Resize(ref data, 25600);
@@ -393,14 +421,15 @@ partial class Live : Form
                 string language = "";
                 await foreach (var s in p.ProcessAsync(data))
                 {
-                    if (!Subtitles.Supported(s.Language) || (lyrics && s.NoSpeechProbability > .75f)) continue;
+                    if (!Subtitles.Supported(s.Language) || (distant && s.NoSpeechProbability > (lyrics ? .75f : .60f))) continue;
                     language = s.Language;
                     line += s.Text;
                 }
                 bool en = language == "en";
                 timing = $"{(lyrics ? "Vocals  " : "")}{backend}   {language.ToUpperInvariant()}   ·   {(refine ? "Detail" : "Live")} {sw.ElapsedMilliseconds} ms";
                 light = sw.ElapsedMilliseconds > 490;
-                if (epoch != id || distant != background || lyrics != singing) continue;
+                if (epoch != id || (distant && (!backgroundAllowed || !background || lyrics != singing ||
+                    Interlocked.Read(ref lastMain) > clock))) continue;
                 if (preview)
                 {
                     lock (samples) final = confirmedEnd == clock;
@@ -412,7 +441,7 @@ partial class Live : Form
                     detectedAt = clock;
                 }
                 if (!distant) {
-                    int verified = voices.Read(id,clock,start)?.Speaker ?? voice;
+                    int verified = voices.Speaker(id,clock,start);
                     if (verified >= 0 && verified != current) confirmations = 0;
                     voice = verified;
                     if (voice >= 0 && current < 0) current = voice;

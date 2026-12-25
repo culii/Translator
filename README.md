@@ -22,7 +22,7 @@ Hover to show controls. Drag to move the overlay or use the bottom-right corner 
 
 - **Space** pauses or resumes. **Ctrl+O** changes the source.
 - **A–D** identify up to four speakers by colour. White means the voice is uncertain. Choose **Reset voices** when the conversation changes.
-- **✓** marks a revised translation. **♪** marks lyrics. Turn off **Background in gaps** to hide lyrics and background captions.
+- **✓** marks a revised translation. **♪** marks lyrics. During pauses, **Background** marks distant speech. Turn off **… → Background in gaps** to hide it and lyrics.
 
 ## Updates
 

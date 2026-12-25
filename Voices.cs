@@ -262,9 +262,9 @@ sealed class Voices : IDisposable
         lock (bank) { epoch = id; bank.Reset(clear); }
     }
     public void Submit(Check check) => queue.Writer.TryWrite(check);
-    public Result Read(int id, long end, long start)
+    public int Speaker(int id, long end, long start)
     {
-        lock (bank) return epoch == id ? new(id,end,bank.Read(end,start),bank.Count) : null;
+        lock (bank) return epoch == id ? bank.Read(end,start) : -1;
     }
     public bool Device(int id,long start,long end)
     {
@@ -281,7 +281,7 @@ sealed class Voices : IDisposable
         var audio = job.Audio;
         int n = audio.Length;
         if (n < 11200) return null;
-        var recent = audio[Math.Max(0,n-24000)..];
+        var recent = n <= 24000 ? audio : audio[(n-24000)..];
         var x = encoder.Encode(recent);
         if (x == null) return null;
         var first = n >= 17000 ? encoder.Encode(recent[..(recent.Length/2)]) : null;

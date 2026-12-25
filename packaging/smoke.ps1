@@ -72,6 +72,7 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $UpgradeVersion) {
         [Reflection.AssemblyName]::GetAssemblyName((Join-Path $folder 'Translator.dll')).Version.ToString(3)
     }
     $baselines = @{
+        '1.4.3' = '5D18E9373916E211EF71F369F6C2482690D1460EC40344FB9AC0B86009786DF1'
         '1.4.0' = '12A434EDD0D35B3ACC1ECD75145B79D421EB0B876DE1AD73C832F1D215978A90'
         '1.4.2' = '4392E2AFA623ABF0FC3DD42158C31C80C2A22849908313A237412763B65F99C1'
         '1.4.1' = '73E4FEB626E16F936D4BEA368B1215BC71E703DC390026089410F0CB4590CFB1'
@@ -90,7 +91,7 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $UpgradeVersion) {
         try {
             if ((Get-InstalledTranslatorVersion) -ne $baseline) { throw 'Incorrect baseline version' }
             [IO.File]::WriteAllText($partial,"fixture-$baseline")
-            $visible = $baseline -eq '1.4.2'
+            $visible = $baseline -in '1.4.2','1.4.3'
             Invoke-InstallerTest '/i' -VisibleInstall:$visible
             $installed = $msi
             if ($visible) { Test-AutomaticLaunch }

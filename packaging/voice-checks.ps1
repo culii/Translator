@@ -35,13 +35,13 @@ if ($lines::Dialogue('♪ [Background music playing] Hello!') -cne 'Hello!' -or
     $lines::Dialogue('I love music.') -cne 'I love music.') { throw 'Stage direction regression' }
 $updates=$assembly.GetType('Updates',$true)
 $asset=@{name='Translator-win-x64.msi';size=1024;digest='sha256:'+('a'*64)
-    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.3/Translator-win-x64.msi'}
-$release=@{tag_name='v1.4.3';draft=$false;prerelease=$false;assets=@($asset)}
+    browser_download_url='https://github.com/culii/Translator/releases/download/v1.4.4/Translator-win-x64.msi'}
+$release=@{tag_name='v1.4.4';draft=$false;prerelease=$false;assets=@($asset)}
 $json=$release | ConvertTo-Json -Depth 4
-if (!$updates::Parse($json,[version]'1.4.2.0') -or $updates::Parse($json,[version]'1.4.3.0')) {throw 'Incorrect version comparison'}
+if (!$updates::Parse($json,[version]'1.4.3.0') -or $updates::Parse($json,[version]'1.4.4.0')) {throw 'Incorrect version comparison'}
 foreach ($invalid in $json.Replace('github.com','example.org'),$json.Replace('sha256:','missing:')) {
     $rejected=$false
-    try { $null=$updates::Parse($invalid,[version]'1.4.2.0') } catch { $rejected=$true }
+    try { $null=$updates::Parse($invalid,[version]'1.4.3.0') } catch { $rejected=$true }
     if (!$rejected) {throw 'Invalid update accepted'}
 }
 Write-Host 'Update and background label checks passed.'
@@ -103,3 +103,34 @@ try {
     if ($files::VerifiedAsync($temp,$hash,$token).GetAwaiter().GetResult()) {throw 'Invalid model accepted'}
 } finally { [IO.File]::Delete($temp) }
 Write-Host 'Model verification checks passed.'
+
+$gate = $assembly.GetType('GapTracker',$true)
+if (!$gate::IsDialogue($true,$false,$true,'Music',0) -or
+    !$gate::IsDialogue($true,$true,$false,'Chatter',.15) -or
+    $gate::IsDialogue($true,$false,$false,'',0) -or
+    $gate::IsDialogue($false,$true,$true,'',1) -or
+    $gate::IsDialogue($true,$true,$false,'Singing',.15)) { throw 'Incorrect foreground priority' }
+$gap = [Activator]::CreateInstance($gate)
+# A short remark begins and ends before a foreground turn is confirmed.
+foreach ($i in 1..17) {
+    if ($gap.Track(512*$i,0,512,$true,($i -ge 5 -and $i -le 12),$false)) { throw 'Background interrupted a speaker' }
+}
+if ($gap.Track(9216,0,512,$true,$false,$true)) { throw 'Lost foreground final' }
+if (!$gap.Track(9728,0,512,$true,$false,$false) -or $gap.Start -ne 2048 -or $gap.Samples -ne 4096) {
+    throw 'Lost the beginning of a background phrase'
+}
+if ($gap.Track(10240,10240,512,$true,$false,$false) -or $gap.Samples -ne 0) { throw 'Foreground did not preempt background' }
+if ($gap.Track(30000,10240,512,$false,$true,$false) -or $gap.Samples -ne 0) { throw 'Background disabled' }
+$ring = [Activator]::CreateInstance($assembly.GetType('VoiceWindow',$true))
+foreach ($i in 1..80) {
+    $frame = [float[]]::new(512)
+    [Array]::Fill[float]($frame,$i)
+    $ring.Push($frame,40000)
+}
+$tail = $ring.Tail(40000)
+if ($tail.Length -ne 40000 -or $tail[0] -ne 2 -or $tail[64] -ne 3 -or $tail[-1] -ne 80) { throw 'Speaker ring wrap' }
+$ring.Push($frame,4608)
+if ($ring.Tail(40000).Length -ne 4608) { throw 'Unexpected speaker history after silence' }
+$ring.Clear()
+if ($ring.Count -ne 0) { throw 'Stale speaker samples after reset' }
+Write-Host 'Quiet speech priority, background recovery and speaker buffer checks passed.'

@@ -1,15 +1,13 @@
-### Translator now runs on .NET 10
+### Quiet speakers and background conversations
 
-The Windows installer includes the .NET 10 desktop runtime. You can install or update Translator without downloading .NET separately. Both speech libraries now use their .NET 10 builds, removing the previous compatibility warning about `Microsoft.Bcl.AsyncInterfaces`.
+Translator now gives quiet replies more weight and keeps a speaker in the conversation when their voice drops mid-sentence. A recognisable voice can take priority even when the scene sounds like music or crowd chatter.
 
-### Setup opens automatically
+With **Background in gaps** enabled, Translator can start considering background speech after 576 ms of foreground silence, down from 1.1 seconds. It retains the start of the phrase and checks the original audio for voices lost during noise reduction. These captions appear as **Background** and give way when the conversation resumes. Actual display time depends on the speech and your hardware.
 
-After a successful install or upgrade, Windows Installer opens Translator for you. On a new PC, model setup appears so you can click **Download** when you're ready. If your models are ready, you go straight to the overlay. Silent installations, repairs and uninstalls skip automatic startup.
+### Audio processing
 
-### Updating and testing
+Translator reuses audio buffers and wakes the recogniser less often. In a local speech test, the audio processing thread allocated about 35% fewer bytes than v1.4.3. Processing time was similar. The speech models are unchanged.
 
-Choose **… → Check for updates** or run **Translator-win-x64.msi** over your existing installation. When Translator opens, check for **1.4.3** at the bottom of the **…** menu. Your verified AI models and saved preferences carry over.
+### How to update
 
-If you're still at model setup, close it and run the MSI directly. Click **Download** when setup appears. Leave existing files in place so setup can verify and reuse them.
-
-To test the upgrade, play Mandarin and English speech in your selected app. Turn on **… → Show diagnostics** to check the backend and processing times. The speech models and language support are unchanged.
+Choose **… → Check for updates** or run **Translator-win-x64.msi** over your existing installation. Translator opens automatically and reuses verified models. To hide background speech and lyrics, turn off **… → Background in gaps**.
