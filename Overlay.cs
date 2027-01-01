@@ -70,12 +70,7 @@ partial class Live
         lock(samples)
         {
             if (!clear) paused = !paused;
-            epoch++; contextGen++; samples.Clear(); voiceWindow.Clear(); Array.Clear(original); silence = voiced = 0; ambient = "";
-            voices.BeginEpoch(epoch,clear);
-            notice = "";
-            if (clear) known = 0;
-            caption.Tag = history.Tag = null;
-            history.Text = ""; caption.ForeColor = Color.White;
+            ResetRecognition(clear);
             caption.Text = paused ? "Paused" : clear ? "Learning voices…" : "Listening…";
         }
     }
@@ -128,7 +123,16 @@ partial class Live
         Add("Reset voices",()=>Reset(true),connected);
         Add("Stop capture",()=>StopSource(),connected);
         menu.Items.Add(new ToolStripSeparator());
-        Add("Mandarin context revisions"+Flag(enabled),()=>{ enabled=!enabled; contextGen++; });
+        var input = Add("Input language",()=>{});
+        foreach (var choice in Enum.GetValues<InputMode>()) {
+            string title = choice switch {
+                InputMode.English => "English → English",
+                InputMode.Mandarin => "Mandarin → English",
+                _ => "Auto"
+            };
+            input.DropDownItems.Add(title+Flag(choice==mode),null,(_,_)=>SetMode(choice));
+        }
+        Add("Mandarin context revisions"+Flag(ContextActive),ToggleContext,mode!=InputMode.English);
         Add("Show diagnostics"+Flag(diagnostics),()=>{diagnostics=!diagnostics; Save("Diagnostics",diagnostics?1:0);});
         Add("Background in gaps"+Flag(backgroundAllowed),()=>{ backgroundAllowed=!backgroundAllowed; ambient=""; });
         var opacity = Add("Backdrop    "+shade+"%",()=>{});
@@ -137,13 +141,13 @@ partial class Live
         var size = Add("Subtitle size",()=>{});
         foreach (int n in new[]{18,22,25,30,36})
             size.DropDownItems.Add(n+" px"+Flag(n==fontSize),null,(_,_)=>Save("Font",fontSize=n));
-        foreach (var sub in new[]{opacity,size}) {
+        foreach (var sub in new[]{input,opacity,size}) {
             sub.DropDown.BackColor=Ink; sub.DropDown.ForeColor=Color.White; sub.DropDown.Renderer=menu.Renderer;
         }
         menu.Items.Add(new ToolStripSeparator());
         Add(updateTitle,()=>_ = CheckUpdates(true),!checking);
         Add("Check at startup"+Flag(autoCheck),()=>{ autoCheck=!autoCheck; Save("Updates",autoCheck?1:0); });
-        Add("Translator "+Updates.Current.ToString(3)+"    ·    "+(enabled ? state : "Context off"),()=>
+        Add("Translator "+Updates.Current.ToString(3)+"    ·    Context "+ContextStatus,()=>
             MessageBox.Show(this,Text,"Translator details"));
         menu.Show(PointToScreen(new(Width-Px(35),Px(38))),ToolStripDropDownDirection.BelowLeft);
     }
@@ -191,9 +195,11 @@ partial class Live
 
     string Stats()
     {
-        string contextInfo = !enabled ? "off" : revisionMs>0 && state=="ready" ? revisionMs+" ms" : state;
-        string core = $"{timing}   ·   Voice {voices.Milliseconds} ms   ·   Context {contextInfo}";
-        return Width>=Px(710) ? $"{sourceName}   ·   {audioStatus}   ·   {core}" : core;
+        string contextInfo = ContextActive && revisionMs>0 && state=="ready" ? revisionMs+" ms" : ContextStatus;
+        string route = timing == "" ? mode.ToString() : timing;
+        string core = $"{route} · {backend} · Context {contextInfo}";
+        if (Width>=Px(670)) core += $" · Voice {voices.Milliseconds} ms";
+        return Width>=Px(840) ? $"{core} · {audioStatus} · {sourceName}" : core;
     }
     Bitmap RenderOverlay(string gap)
     {
@@ -212,7 +218,7 @@ partial class Live
         }
         void Words(string value, Rectangle rect,int size,Color colour,bool wrap=false,bool icons=false)
         {
-            if (string.IsNullOrWhiteSpace(value)) return;
+            if (!Subtitles.Displayable(value)) return;
             using var family=new FontFamily(icons?"Segoe MDL2 Assets":"Segoe UI");
             using var fmt=new StringFormat { Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,
                 Trimming=StringTrimming.EllipsisCharacter, FormatFlags=wrap ? StringFormatFlags.LineLimit : StringFormatFlags.NoWrap };
@@ -256,7 +262,7 @@ partial class Live
         else if (diagnostics)
         {
             Panel(new(0,Px(6),Width,Px(32)),12,Color.FromArgb(144,Ink));
-            Words(Stats(),new(Px(9),Px(6),Width-Px(18),Px(32)),Width<Px(530)?12:14,Color.FromArgb(211,232,246));
+            Words(Stats(),new(Px(9),Px(6),Width-Px(18),Px(32)),Width<Px(600)?12:14,Color.FromArgb(211,232,246));
         }
         return image;
     }

@@ -16,6 +16,7 @@ class ContextEngine : IDisposable
     volatile bool closed;
     public Action<int, int, string, long> Result;
     public Action<string> State;
+    public Func<int,bool> IsCurrent;
     public void Add(int epoch, int num, int voice, string draft, float[] data, float[] original, bool retry) =>
         jobs.Writer.TryWrite(new(epoch, num, voice, draft, data, original, retry));
     public void Dispose() { lock (this) { closed = true; jobs.Writer.TryComplete(); http.Dispose(); if (server != null && !server.HasExited) server.Kill(true); } }
@@ -78,15 +79,17 @@ class ContextEngine : IDisposable
             await foreach (var j in jobs.Reader.ReadAllAsync())
             {
                 if (closed) return;
+                if (!IsCurrent(j.Epoch)) continue;
                 if (generation != j.Epoch || lyrics != (j.Voice == -3)) { history.Clear(); generation = j.Epoch; lyrics = j.Voice == -3; }
                 var watch = Stopwatch.StartNew();
                 var (zh, confidence) = await Hear(j.Audio);
+                if (!IsCurrent(j.Epoch)) continue;
                 string alternate = "";
                 if (j.Retry && j.Original != null && !jobs.Reader.TryPeek(out _) && watch.ElapsedMilliseconds < 450 &&
-                    (confidence < .84f || Regex.IsMatch(j.Draft,@"[\u3400-\u9fff]")) && LevelSpeech(j.Original) is float[] raw)
+                    (confidence < .84f || Subtitles.HasHan(j.Draft)) && LevelSpeech(j.Original) is float[] raw)
                 {
                     var other = await Hear(raw);
-                    if (other.Text != zh && Regex.IsMatch(other.Text,@"[\u3400-\u9fff]") &&
+                    if (other.Text != zh && Subtitles.HasHan(other.Text) &&
                         other.Confidence >= Math.Max(.48f,confidence-.12f))
                     {
                         if (zh.Length == 0 || other.Confidence > confidence+.1f)
@@ -94,7 +97,8 @@ class ContextEngine : IDisposable
                         else alternate = other.Text;
                     }
                 }
-                if (!Regex.IsMatch(zh, @"[\u3400-\u9fff]")) { Result?.Invoke(j.Epoch, j.Num, "", watch.ElapsedMilliseconds); continue; }
+                if (!IsCurrent(j.Epoch)) continue;
+                if (!Subtitles.HasHan(zh)) { Result?.Invoke(j.Epoch, j.Num, "", watch.ElapsedMilliseconds); continue; }
                 string speaker = VoiceBank.Name(j.Voice);
                 string prompt = (lyrics ? "These are sung words. Translate only the audible line. Never continue it.\n" : "") + "Previous turns (oldest first)\n" + string.Join("\n", history) + "\nCurrent speaker " + speaker + "\nMandarin: " + zh +
                     (alternate.Length == 0 ? "" : "\nPossible alternate hearing: " + alternate) + "\nDraft: " + j.Draft;
@@ -114,10 +118,11 @@ class ContextEngine : IDisposable
                     using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                     var choice = doc.RootElement.GetProperty("choices")[0];
                     if (choice.GetProperty("finish_reason").GetString() == "stop") text = choice.GetProperty("message").GetProperty("content").GetString().Trim().Trim('"');
-                    if (LosesWording(j.Draft, text) || text.Length > Math.Min(255, j.Draft.Length * 2 + 42) || Regex.IsMatch(text, @"[\u3400-\u9fff\r\n]|^([A-D]|Speaker|English|Translation|Draft|Subtitle)\s*:|<think>|\b(as an AI|I cannot translate)\b", RegexOptions.IgnoreCase)) text = "";
+                    if (!Subtitles.Displayable(text) || LosesWording(j.Draft, text) || text.Length > Math.Min(255, j.Draft.Length * 2 + 42) || Regex.IsMatch(text, @"[\r\n]|^([A-D]|Speaker|English|Translation|Draft|Subtitle)\s*:|<think>|\b(as an AI|I cannot translate)\b", RegexOptions.IgnoreCase)) text = "";
                     State?.Invoke("ready");
                 }
                 catch (Exception) { State?.Invoke("retry"); }
+                if (!IsCurrent(j.Epoch)) continue;
                 text = Subtitles.Dialogue(text);
                 history.Enqueue(speaker + " " + zh.Trim() + " / " + (text == "" ? j.Draft : text));
                 if (history.Count > 4) history.Dequeue();

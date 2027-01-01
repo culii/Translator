@@ -1,0 +1,497 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using Whisper.net;
+
+static class Replay
+{
+    [STAThread] static int Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        return Live.Test(args);
+    }
+}
+
+partial class Live
+{
+    readonly ManualResetEventSlim idle = new();
+    readonly Stopwatch elapsed = new();
+    readonly List<(long ms, string words)> frames = new();
+    readonly List<(string lang, long ms, bool final, bool bg)> passes = new();
+#if MODES
+    Exception processorFailure;
+    // Inspect the actual builder options in the pinned Whisper.net version, independently
+    // of the selected-mode labels or segment language emitted by a test double.
+    void CheckProcessor(WhisperProcessor processor, InputMode selected, bool reuse, bool detail, bool early)
+    {
+        try {
+            var options = typeof(WhisperProcessor).GetField("options",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(processor);
+            object Get(string name) => options.GetType().GetProperty(name).GetValue(options);
+            string code = (string)Get("Language");
+            bool translates = Get("Translate") is true;
+            bool beam = Get("SamplingStrategy").GetType().Name.Contains("Beam");
+            bool valid = selected switch {
+                InputMode.English => code=="en" && !translates,
+                InputMode.Mandarin => code=="zh" && translates,
+                _ => reuse ? code is "zh" or "en" && translates==(code=="zh")
+                    : (string.IsNullOrEmpty(code) || code=="auto") && translates
+            };
+            if (!valid || beam!=detail || (int)Get("MaxTokensPerSegment")!=(early && !reuse ? 10 : 60))
+                throw new Exception($"Processor mismatch: {selected} code={code} translate={translates} beam={beam}");
+        } catch(Exception ex) { processorFailure = ex; }
+    }
+#endif
+    static int submissions;
+    int detections, mainFrames, speechFrames;
+    string patternNow, route;
+#if PROTECTED
+    void Route(string line, DevicePrompts.Decision decision, bool final)
+    {
+        if (!simulate && final) {
+            bool rawMatch = Regex.IsMatch(line,patternNow,RegexOptions.IgnoreCase);
+            route = (decision.Notice.Length>0 ? "prompt" : decision.Dialogue.Length>0 ? "dialogue" : "empty")
+                + (rawMatch ? "+match" : "+miss");
+        }
+    }
+#endif
+    public static void Submit(bool accepted) { if (accepted) Interlocked.Increment(ref submissions); }
+    bool simulate, leaked;
+    string language, result;
+    static string retry;
+    static int retries;
+    static Action duringRetry;
+    static bool realRetry;
+    static async IAsyncEnumerable<(string Text,float NoSpeechProbability)> RetryFixture(
+        WhisperProcessor processor, float[] audio, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        Interlocked.Increment(ref retries);
+        if (realRetry) {
+            await foreach (var s in processor.ProcessAsync(audio,token)) yield return (s.Text,s.NoSpeechProbability);
+        } else {
+            duringRetry?.Invoke();
+            if (retry==null) await Task.Delay(5000,token);
+            yield return (retry,0);
+        }
+    }
+    Action duringDecode;
+    static bool Han(string s) => Regex.IsMatch(s, @"[\u3400-\u9fff\uf900-\ufaff\u3007]|[\ud840-\ud8bf][\udc00-\udfff]");
+    void Observe()
+    {
+        leaked |= Han(caption.Text) || Han(history.Text) || Han(notice);
+        var words = notice != "" ? notice : caption.Tag?.Words ?? "";
+        if (frames.Count == 0 || frames[^1].words != words) frames.Add((elapsed.ElapsedMilliseconds, words));
+    }
+    void Decoded(string lang,long ms,bool final,bool distant)
+    {
+        lock (passes) passes.Add((lang,ms,final,distant));
+    }
+    async IAsyncEnumerable<(string Language,string Text,float NoSpeechProbability)> DecodeFixture(
+        WhisperProcessor processor,float[] audio,bool distant)
+    {
+        if (!simulate) {
+            await foreach(var s in processor.ProcessAsync(audio)) yield return (s.Language,s.Text,s.NoSpeechProbability);
+        } else {
+            duringDecode?.Invoke();
+            yield return (language,result,0);
+        }
+    }
+    public static int Test(string[] args)
+    {
+#if MODES
+        var requested = Enum.Parse<InputMode>(args[3]);
+        Save("InputLanguage",(int)requested);
+#endif
+        using var live = new Live();
+        _ = live.Handle; // Pump actual BeginInvoke callbacks without showing the overlay or restoring a source.
+        int exit = 0;
+        live.BeginInvoke(async () => {
+            live.enabled = false;
+            var worker = Task.Run(live.Run);
+            try {
+                if (!await Task.Run(() => live.idle.Wait(60000))) throw new Exception("Model warmup failed");
+                Console.WriteLine($"{args[2]} backend={Whisper.net.LibraryLoader.RuntimeOptions.LoadedLibrary}");
+#if MODES
+                if (live.processorFailure!=null) throw live.processorFailure;
+                if (live.mode!=requested) throw new Exception("Saved input mode not restored");
+                Console.WriteLine($"startup={requested} warmup=verified contextServer=disabled");
+                if (args[0]=="windows") {
+                    await live.Windows(int.Parse(args[1]));
+                    return;
+                }
+                if (args[0] != "audio") live.SetMode(InputMode.Auto);
+#endif
+                if (args[0] != "audio") await live.Scripted(args[2] is "current" or "stage1");
+#if MODES
+                live.SetMode(requested);
+#endif
+                if (args[0] != "sim")
+                    for (int i=0; i<int.Parse(args[1]); i++)
+                        foreach(bool gaps in new[]{false,true}) await live.Audio(gaps);
+            } catch(Exception ex) { Console.Error.WriteLine(ex); exit = 1; }
+            finally {
+                lock(live.samples) {
+                    live.ended = true;
+                    if (live.audioReady.CurrentCount == 0) live.audioReady.Release();
+                }
+                await worker;
+                live.voices.Dispose(); live.context.Dispose();
+                Application.ExitThread();
+            }
+        });
+        Application.Run();
+        return exit;
+    }
+    void Begin(bool gaps=true)
+    {
+        StopSource(); connected = true; backgroundAllowed = gaps;
+        frames.Clear(); passes.Clear(); leaked = false; submissions = retries = 0;
+        mainFrames = speechFrames = detections = 0; route = "none";
+        duringRetry = null; realRetry = !simulate;
+        elapsed.Restart();
+    }
+    static (string key,string lang,string pattern)[] labels = {
+        ("en","en","close.*window.*(leave|go)"),
+        ("zh","zh","(?=.*(eight|8))(?=.*school)(?=.*tomorrow)"),
+        ("short-en","en",@"\byes\b"), ("short-zh","zh","thank"),
+        ("mixed","zh","(?=.*london)(?=.*meeting)"),
+        ("quiet-en","en","(not|n.t).*find.*key"),
+        ("quiet-zh","zh","(not|n.t).*like.*coffee"),
+        ("device","zh","(200|two hundred).*right"),
+        ("return","en","train.*(nine|9)")
+    };
+    static string Times(IEnumerable<long> values)
+    {
+        var a = values.Order().ToArray();
+        long Q(double f) => a[(int)Math.Ceiling(a.Length*f)-1];
+        return a.Length==0 ? "-" : $"{a.Length}/{Q(.5)}/{Q(.95)}";
+    }
+#if MODES
+    // Diagnostic control only. Submit identical complete windows as known speech,
+    // without denoising, VAD, scene decisions or the real-time draft schedule.
+    async Task Windows(int repeats)
+    {
+        for(int n=0;n<repeats;n++) foreach(var (key,lang,pattern) in labels) {
+            if (key=="mixed") continue;
+            var bytes=File.ReadAllBytes($"outputs/replay/{key}.pcm");
+            var pcm=new short[(bytes.Length/2+511)/512*512];
+            Buffer.BlockCopy(bytes,0,pcm,0,bytes.Length);
+            patternNow=pattern;
+            var forced=lang=="en"?InputMode.English:InputMode.Mandarin;
+            foreach(var choice in n%2==0 ? new[]{InputMode.Auto,forced} : new[]{forced,InputMode.Auto}) {
+                Begin();
+                if (choice==mode) {
+                    SetMode(choice==InputMode.Auto?forced:InputMode.Auto);
+                    await Drain();
+                }
+                SetMode(choice);
+                lock(samples) {
+                    for(int i=0;i<pcm.Length;i+=512) {
+                        var frame=Array.ConvertAll(pcm[i..(i+512)],x=>x/32768f);
+                        Input(frame,true,true,epoch,null,frame,false);
+                    }
+                    Feed(16,false);
+                }
+                await Drain();
+                var pass=passes.Single();
+                if (leaked || !pass.final || detections!=(choice==InputMode.Auto?1:0) || retries!=0)
+                    throw new Exception("Unexpected paired window path");
+                Console.WriteLine($"window {key} mode={choice} lang={pass.lang} cost={pass.ms} route={route} detail={timing.Contains("Detail")}");
+            }
+        }
+    }
+#endif
+    async Task Audio(bool gapsOn)
+    {
+        enabled = simulate = false;
+        using var front = new SpeechFront();
+        using var scene = new Scene();
+        var first = new List<long>(); var stable = new List<long>(); var costs = new List<long>();
+        int leaks=0, missing=0, wrong=0, bg=0, misses=0, dialogue=0;
+        foreach(var (key,lang,pattern) in labels) {
+#if MODES
+            if (key!="mixed" && mode!=InputMode.Auto && (mode==InputMode.English)!=(lang=="en")) continue;
+#endif
+            if (key!="device") dialogue++;
+            patternNow = pattern;
+            var bytes = File.ReadAllBytes($"outputs/replay/{key}.pcm");
+            const int lead = 8192;
+            var pcm = new short[lead + bytes.Length/2 + 32000];
+            Buffer.BlockCopy(bytes,0,pcm,lead*2,bytes.Length);
+            front.Reset();
+            Begin(gapsOn);
+            for (int i=0; i+512<=pcm.Length; i+=512) {
+                var wait = (i+512)/16 - (int)elapsed.ElapsedMilliseconds;
+                if (wait>0) await Task.Delay(wait);
+                var block = pcm[i..(i+512)];
+                var samples = Array.ConvertAll(block,x=>x/32768f);
+                scene.Feed(epoch,samples);
+#if OLD
+                var reading = scene.Latest;
+                front.Feed(block,(f,s,h,r)=>Input(f,s,h,epoch,reading,r));
+#else
+                front.Feed(samples,gapsOn,(f,s,h,r,w)=>Input(f,s,h,epoch,scene.Latest,r,w));
+#endif
+            }
+            await Drain();
+#if MODES
+            if (mode!=InputMode.Auto && detections!=0) throw new Exception("Unexpected detection");
+#endif
+            bool Match(string words) => !Han(words) && Regex.IsMatch(words,pattern,RegexOptions.IgnoreCase);
+            var useful = frames.Where(f=>Match(f.words)).ToList();
+            long onset = lead/16, end = onset+bytes.Length/32;
+            if (useful.Count>0) first.Add(useful[0].ms-onset);
+            bool good = frames.Count>0 && Match(frames[^1].words);
+            if (good) stable.Add(Math.Max(0,frames[^1].ms-end));
+            if (!good && key!="device") missing++;
+            if (leaked) leaks++;
+            if (key!="mixed") {
+                if (passes.Count==0 || passes[^1].lang=="") misses++;
+                else if (passes[^1].lang!=lang) wrong++;
+            }
+            costs.AddRange(passes.Select(p=>p.ms));
+            bg+=passes.Count(p=>p.bg);
+            Console.WriteLine($"{key} gaps={gapsOn} codes={string.Join(',',passes.Select(p=>p.lang==""?"-":p.lang))} bg={passes.Count(p=>p.bg)} leak={leaked} shown={frames.Any(f=>f.words.Length>0)} match={good} first={(useful.Count>0?first[^1]:-1)} stable={(good?stable[^1]:-1)}" +
+                $" passes={passes.Count+retries} detect={detections} retries={retries} submissions={submissions} speech={speechFrames} main={mainFrames} route={route} cost={string.Join(',',passes.Select(p=>p.ms))}");
+        }
+        Console.WriteLine($"audio gaps={gapsOn} leaks={leaks} missingOrWrong={missing}/{dialogue} wrongLang={wrong} noLang={misses} bg={bg} n/p50/p95 decode={Times(costs)} first={Times(first)} stable={Times(stable)}");
+    }
+    async Task Drain()
+    {
+        lock(samples) {
+            idle.Reset();
+            if (audioReady.CurrentCount==0) audioReady.Release();
+        }
+        if (!await Task.Run(()=>idle.Wait(10000))) throw new Exception("Decode timeout");
+        await FlushUI();
+#if MODES
+        if (processorFailure!=null) throw processorFailure;
+#endif
+    }
+    Task FlushUI()
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        BeginInvoke(()=>done.SetResult());
+        return done.Task;
+    }
+    void Feed(int n,bool speech,bool far=false,bool song=false)
+    {
+        var frame = new float[512];
+        if(speech) Array.Fill(frame,.1f);
+        for (int i=0;i<n;i++) {
+            var reading = song && speech ? new Scene.Reading(epoch,"Singing",2,true) : null;
+#if OLD
+            Input(frame,speech,!far,epoch,reading,frame);
+#else
+            Input(frame,speech,!far,epoch,reading,frame,false);
+#endif
+        }
+    }
+    async Task Step(string text,int voicedFrames,int pause=0,bool confirm=false,bool far=false,bool song=false)
+    {
+        result = text;
+        duringDecode = confirm ? ()=>Feed(9,false) : null;
+        lock(samples) {
+            Feed(voicedFrames,true,far,song);
+            Feed(pause,false);
+        }
+        await Drain();
+        duringDecode = null;
+    }
+    async Task Scripted(bool strict)
+    {
+        simulate = true;
+        language = "zh";
+        int cases=0, leaks=0, failed=0;
+        void Check(string name,bool ok) {
+            cases++;
+            if (leaked) leaks++;
+            if (!ok) failed++;
+            Console.WriteLine($"sim {name} leak={leaked} expected={ok} submissions={submissions} retries={retries}");
+        }
+        const string safe = "Zoë didn’t pay $42.50!";
+        const string bad = "Please 等一下";
+        retry = safe;
+        Begin(); enabled=true;
+        await Step(safe,10,7);
+        Feed(9,false); await Drain();
+        Check("valid-early-preview",caption.Tag?.Words==safe && submissions==1);
+        Begin();
+        await Step(safe,10,7,true);
+        Check("valid-late-preview",caption.Tag?.Words==safe && submissions==1);
+        foreach (bool early in new[]{false,true}) {
+            Begin(); enabled = true;
+            await Step(bad,10,7,early);
+            if (!early) {
+                if (retries!=0) throw new Exception("Retried unconfirmed preview");
+                Feed(9,false); await Drain();
+            }
+            Check(early?"confirmed-during":"confirmed-later",caption.Tag?.Words==safe && retries==1 && submissions==0);
+        }
+        Begin(); enabled=false;
+        await Step(safe,24);
+        retry = "无效";
+        await Step(bad,0,16);
+        Check("draft-kept",caption.Tag?.Words==safe && retries==1);
+        Begin();
+        await Step("Old line.",10,16);
+        await Step(bad,10,16);
+        Check("unrecovered",caption.Tag==null && history.Tag?.Words=="Old line.");
+        Begin(); enabled=true;
+        await Step(bad,10,7);
+        await Step(safe,16,16);
+        Check("resumed",caption.Tag?.Words==safe && submissions==1 && retries==0);
+        Begin();
+        await Step(safe,10,16);
+        int old = caption.Tag.Line;
+        await Step("New line.",10,16);
+        Review(contextGen,old,"wrong 𠀀",12); await FlushUI();
+        Check("history",history.Tag?.Words==safe && caption.Tag?.Words=="New line.");
+        Begin();
+        await Step(safe,10,16);
+        Review(contextGen,caption.Tag.Line,"no 〇",12); await FlushUI();
+        Check("revision",caption.Tag?.Words==safe);
+        Begin();
+        await Step(bad,24);
+        await Step(safe,8,16);
+        Check("mixed-draft",caption.Tag?.Words==safe);
+        Begin(); enabled=false; retry=safe;
+        await Step("你好",10,16);
+        Check("off",caption.Tag?.Words==safe);
+        Begin(); language="en";
+        await Step("wrong 﨑",10,16);
+        Check("english-tag",caption.Tag==null && retries==0);
+        language="zh";
+        Begin(); retry="Turn right.";
+        await Step("前方右转",10,16);
+        Check("notice",notice==retry && caption.Tag==null);
+        retry=safe;
+        foreach (bool song in new[]{false,true}) {
+            Begin(); Feed(36,false);
+            await Step(bad,14,16,far:true,song:song);
+            Check(song?"lyrics":"background",caption.Tag?.Words==safe);
+        }
+        Begin(); enabled=true;
+        await Step(safe,10,16);
+        int prior = contextGen, line = caption.Tag.Line;
+        StopSource(); Review(prior,line,"Late",2); await FlushUI();
+        Check("source",caption.Tag==null && history.Tag==null);
+        Begin(); enabled=false;
+        await Step("Earlier.",10,16);
+        await Step(bad,10,16);
+        Check("fresh-turn",caption.Tag?.Words==safe && history.Tag?.Words=="Earlier." && history.Tag.Line!=caption.Tag.Line);
+        Begin();
+        duringRetry = ()=>Invoke(()=>StopSource());
+        await Step(bad,10,16);
+        Check("source-during-recovery",caption.Tag==null && history.Tag==null && retries==1);
+        Begin();
+        duringRetry = ()=>Feed(4,true);
+        await Step(bad,10,16);
+        Check("speech-during-recovery",caption.Tag==null && retries==1);
+        Begin(); retry=null;
+        await Step(bad,10,16);
+        var wait=elapsed.ElapsedMilliseconds;
+        await Step(safe,10,16);
+        Check("timeout",wait<2000 && caption.Tag?.Words==safe && retries==1 && history.Tag==null);
+        Console.WriteLine($"timeoutMs={wait}");
+        foreach(bool allowed in new[]{false,true}) {
+            Begin(allowed);
+            Feed(6,false);
+            await Step(safe,10,20,far:true);
+            Console.WriteLine($"weak-phrase gaps={allowed} passes={passes.Count} shown={caption.Tag!=null}");
+            if (strict && (caption.Tag!=null)!=allowed) throw new Exception("Gap admission changed");
+        }
+#if PROTECTED
+        foreach(string s in new[]{"〇","㐀","文","﨑","𠀀","\U0002F800","\U00030000","\U000323B0","a前b"})
+            if(Subtitles.Displayable(s)) throw new Exception("Unicode leak");
+        if (!Subtitles.Displayable(safe) || !Subtitles.Displayable("Łukasz, 38.5°C — $1,000!"))
+            throw new Exception("Lost Latin text");
+        Begin(); realRetry=true;
+        var bytes = File.ReadAllBytes("outputs/replay/zh.pcm");
+        var clip = new short[bytes.Length/2];
+        Buffer.BlockCopy(bytes,0,clip,0,bytes.Length);
+        lock(samples) {
+            result=bad;
+            for(int i=0;i+512<=clip.Length;i+=512) {
+                var frame=Array.ConvertAll(clip[i..(i+512)],x=>x/32768f);
+                Input(frame,true,true,epoch,null,frame,false);
+            }
+            Feed(16,false);
+        }
+        await Drain();
+        Console.WriteLine($"injected-failure realRetry={retries} match={Regex.IsMatch(caption.Tag?.Words??"",labels[1].pattern,RegexOptions.IgnoreCase)} leak={leaked} elapsedMs={elapsed.ElapsedMilliseconds}");
+        if (leaked || retries!=1 || !Regex.IsMatch(caption.Tag?.Words??"",labels[1].pattern,RegexOptions.IgnoreCase))
+            throw new Exception("Real recovery check failed");
+#endif
+#if MODES
+        Begin(); enabled=true;
+        SetMode(InputMode.Mandarin);
+        await Step(safe,10,7);
+        var oldEpoch=epoch;
+        SetMode(InputMode.English);
+        Feed(16,false); await Drain();
+        Check("switch-pending-preview",connected && epoch!=oldEpoch && submissions==0 && caption.Tag==null && samples.Count<=5120);
+
+        Begin(); SetMode(InputMode.Mandarin);
+        await Step(safe,10,16);
+        prior=contextGen; line=caption.Tag.Line;
+        Review(prior,line,"Queued",10);
+        SetMode(InputMode.English);
+        Review(prior,line,"Late",20);
+        await FlushUI();
+        Check("switch-context",submissions==1 && !context.IsCurrent(prior) && caption.Tag==null && history.Tag==null && revisionMs==0);
+        Begin(); retry=safe;
+        await Step(bad,10,16);
+        await Step(safe,10,16);
+        Check("english-no-mandarin-work",caption.Tag?.Words==safe && submissions==0 && retries==0 && detections==0 && !ContextActive && enabled);
+        Begin(); SetMode(InputMode.Mandarin);
+        duringRetry=()=>Invoke(()=>SetMode(InputMode.English));
+        await Step(bad,10,16);
+        Check("switch-recovery",caption.Tag==null && history.Tag==null && retries==1 && detections==0);
+
+        Begin(); SetMode(InputMode.Mandarin);
+        result=safe;
+        duringDecode=()=>Invoke(()=>SetMode(InputMode.English));
+        lock(samples) Feed(24,true);
+        await Drain(); duringDecode=null;
+        Check("switch-active",mode==InputMode.English && samples.Count==0 && caption.Tag==null && submissions==0 && timing=="");
+        language="en";
+        await Step(safe,10,16);
+        Check("new-speech",caption.Tag?.Words==safe && timing.Contains("Transcribe") && detections==0);
+        Reset(false);
+        SetMode(InputMode.Mandarin);
+        Feed(24,true);
+        Check("paused",paused && connected && samples.Count==0 && ContextActive && SavedMode()==InputMode.Mandarin);
+        Reset(false); language="zh";
+        await Step(safe,10,16);
+        Check("resume",caption.Tag?.Words==safe && submissions==1 && timing.Contains("Translate"));
+        ToggleContext();
+        known=2;
+        for(int i=0;i<60;i++) SetMode((InputMode)(i%3));
+        SetMode(InputMode.Auto);
+        Check("rapid",connected && !paused && !enabled && !ContextActive && known==2 && SavedMode()==InputMode.Auto && Preference("MandarinContext",1)==0);
+        ToggleContext();
+        await Step(safe,10,16);
+        Check("auto-restored",caption.Tag?.Words==safe && submissions==2 && detections==1 && timing.Contains("Auto"));
+        foreach(var forced in new[]{InputMode.English,InputMode.Mandarin}) {
+            SetMode(forced); language=forced==InputMode.English ? "en" : "zh";
+            Begin();
+            await Step(safe,24);
+            await Step(safe,32);
+            await Step(safe,0,16);
+            Check($"passes-{forced}",passes.Count==3 && detections==0 && submissions==(forced==InputMode.English ? 0 : 1));
+            foreach(bool song in new[]{false,true}) {
+                Begin(); Feed(36,false);
+                await Step(safe,14,16,far:true,song:song);
+                Check($"distant-{forced}-{song}",caption.Tag?.Speaker==(song?-3:-2) && detections==0 &&
+                    submissions==(song && forced==InputMode.Mandarin ? 1 : 0));
+            }
+        }
+        Begin(); retry=safe;
+        await Step(bad,10,16);
+        Check("forced-recovery",retries==1 && submissions==0 && detections==0 && caption.Tag?.Words==safe);
+        SetMode(InputMode.Auto);
+#endif
+        Console.WriteLine($"sim cases={cases} leakedCases={leaks} failed={failed}");
+        if (strict && (leaks!=0 || failed!=0)) throw new Exception("Caption regression");
+    }
+}

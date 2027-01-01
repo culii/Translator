@@ -21,6 +21,7 @@ Translator remembers your selection and reconnects on startup if it finds one ma
 Hover to show controls. Drag to move the overlay or use the bottom-right corner to resize it. Open **…** for subtitle size, backdrop opacity and diagnostics.
 
 - **Space** pauses or resumes. **Ctrl+O** changes the source.
+- **… → Input language** defaults to **Auto**. Choose **Mandarin → English** or **English → English** for a single language. You can switch during playback. Translator remembers your choice.
 - **A–D** identify up to four speakers by colour. White means the voice is uncertain. Choose **Reset voices** when the conversation changes.
 - **✓** marks a revised translation. **♪** marks lyrics. During pauses, **Background** marks distant speech. Turn off **… → Background in gaps** to hide it and lyrics.
 

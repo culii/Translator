@@ -1,13 +1,19 @@
-### Quiet speakers and background conversations
+### Choose the input language
 
-Translator now gives quiet replies more weight and keeps a speaker in the conversation when their voice drops mid-sentence. A recognisable voice can take priority even when the scene sounds like music or crowd chatter.
+Open **… → Input language** and choose **Auto**, **Mandarin → English** or **English → English**. Auto remains the default for mixed conversations. For a single language, either fixed mode skips detection and can deliver captions sooner. All three modes show English subtitles.
 
-With **Background in gaps** enabled, Translator can start considering background speech after 576 ms of foreground silence, down from 1.1 seconds. It retains the start of the phrase and checks the original audio for voices lost during noise reduction. These captions appear as **Background** and give way when the conversation resumes. Actual display time depends on the speech and your hardware.
+Switch during playback without reconnecting. Translator clears the current subtitles when you switch, keeps the audio source and learned speakers, and remembers your choice next time.
 
-### Audio processing
+### English-only startup
 
-Translator reuses audio buffers and wakes the recogniser less often. In a local speech test, the audio processing thread allocated about 35% fewer bytes than v1.4.3. Processing time was similar. The speech models are unchanged.
+Starting in English mode skips the Mandarin context models and server. If you switch to English after using context, the models stay ready for a quick return. Restart with English selected to free that memory. Your Mandarin context preference is preserved.
+
+### Subtitle fixes and diagnostics
+
+Translator blocks Chinese characters from captions, history and notices. If a Mandarin translation contains Chinese text, Translator can retry once and keep a readable English draft if the retry fails. Late revisions from a previous mode are discarded.
+
+**Show diagnostics** identifies the input mode, language, translation or transcription, processing time, backend and context status.
 
 ### How to update
 
-Choose **… → Check for updates** or run **Translator-win-x64.msi** over your existing installation. Translator opens automatically and reuses verified models. To hide background speech and lyrics, turn off **… → Background in gaps**.
+Choose **… → Check for updates** or run **Translator-win-x64.msi** over your existing installation. Verified models are reused. If your player was closed during the update, reopen it and choose **Select source**.

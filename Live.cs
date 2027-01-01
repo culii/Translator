@@ -3,9 +3,59 @@ using Whisper.net;
 using Whisper.net.LibraryLoader;
 
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 partial class Live : Form
 {
+    enum InputMode { Auto = 0, Mandarin = 1, English = 2 }
+    static InputMode SavedMode() => Preference("InputLanguage",0) switch {
+        1 => InputMode.Mandarin, 2 => InputMode.English, _ => InputMode.Auto
+    };
+    volatile InputMode mode = SavedMode();
+    bool ContextActive => enabled && mode != InputMode.English;
+    string ContextStatus => mode == InputMode.English ? "unused" : enabled ? state : "off";
+
+    // Start a new recognition epoch without replacing the capture session. The
+    // audio consumer resets its front end and skips queued blocks from older epochs.
+    void ResetRecognition(bool clearVoices)
+    {
+        epoch++; contextGen++;
+        samples.Clear(); voiceWindow.Clear(); Array.Clear(original);
+        silence = voiced = 0; ambient = notice = timing = "";
+        background = singing = false;
+        previewEnd = confirmedEnd = -1;
+        revisionMs = 0;
+        voices.BeginEpoch(epoch,clearVoices);
+        if (clearVoices) known = 0;
+        caption.Tag = history.Tag = null;
+        history.Text = ""; caption.ForeColor = Color.White;
+    }
+    void SetMode(InputMode selected)
+    {
+        lock (samples)
+        {
+            if (mode == selected) return;
+            mode = selected;
+            if (connected) {
+                ResetRecognition(false);
+                caption.Text = paused ? "Paused" : "Listening…";
+                Text = $"Translator • {sourceName} • {mode}";
+            }
+            if (audioReady.CurrentCount == 0) audioReady.Release();
+        }
+        Save("InputLanguage",(int)selected);
+        RefreshView();
+    }
+    void ToggleContext()
+    {
+        lock (samples)
+        {
+            enabled = !enabled;
+            contextGen++; revisionMs = 0;
+            if (audioReady.CurrentCount == 0) audioReady.Release();
+        }
+        Save("MandarinContext",enabled ? 1 : 0);
+    }
     CancellationTokenSource capture;
     volatile bool connected;
     string sourceName = "";
@@ -17,15 +67,10 @@ partial class Live : Form
             capture?.Cancel();
             capture = null;
             connected = false;
-            paused = false; notice = "";
-            epoch++; contextGen++; ambient = "";
-            samples.Clear(); voiceWindow.Clear(); Array.Clear(original); silence = voiced = 0;
+            paused = false;
+            ResetRecognition(true);
         }
         sourceName = audioStatus = "";
-        voices.BeginEpoch(epoch, true); known = 0;
-        caption.Tag = history.Tag = null;
-        history.Text = "";
-        caption.ForeColor = Color.White;
         caption.Text = message;
         Text = "Translator • Select source";
     }
@@ -89,10 +134,10 @@ partial class Live : Form
     readonly Line caption = new(), history = new();
     List<float> samples = new();
     ContextEngine context = new();
-    volatile string timing = "Warming up";
+    volatile string timing = "", backend = "Warming up";
     volatile int revisionMs;
     volatile string state = "loading";
-    volatile bool enabled = true;
+    volatile bool enabled = Preference("MandarinContext",1) != 0;
     volatile int contextGen;
     static readonly Color[] Colours = {
         Color.FromArgb(102,224,255), Color.FromArgb(255,202,102),
@@ -102,18 +147,20 @@ partial class Live : Form
     record Subtitle(int Line, int Revision, int Speaker, string Words);
     static void PaintLine(Line label, Subtitle sub)
     {
+        if (!Subtitles.Displayable(sub.Words)) return;
         label.Tag = sub;
         label.ForeColor = sub.Speaker == -2 ? Color.LightSteelBlue : sub.Speaker < 0 ? Color.White : Colours[sub.Speaker];
         label.Text = sub.Speaker == -3 ? "♪   " + sub.Words : sub.Speaker == -2 ? "Background   " + sub.Words : sub.Speaker < 0 ? sub.Words : VoiceBank.Name(sub.Speaker) + "   " + sub.Words;
     }
     void Review(int generation, int num, string text, long ms)
     {
-        revisionMs = (int)ms;
+        if (ended || generation != contextGen || !ContextActive) return;
         text = Subtitles.Dialogue(text);
-        if (ended || generation != contextGen || !enabled || text.Length == 0) return;
         BeginInvoke(() =>
         {
-            if (generation != contextGen || !enabled) return;
+            if (ended || generation != contextGen || !ContextActive) return;
+            revisionMs = (int)ms;
+            if (!Subtitles.Displayable(text)) return;
             foreach (var label in new[]{caption,history})
                 if (label.Tag is Subtitle sub && sub.Line == num)
                     PaintLine(label, sub with { Words = text + "  ✓" });
@@ -129,6 +176,7 @@ partial class Live : Form
     {
         InitOverlay();
         context.Result = Review; context.State = x => state = x;
+        context.IsCurrent = generation => !ended && ContextActive && generation == contextGen;
         FormClosing += (_, _) => {
             lock (samples) {
                 ended = true;
@@ -139,13 +187,14 @@ partial class Live : Form
         StopSource();
         Shown += (_, _) => { _ = Task.Run(Run); _ = CheckUpdates(false); _ = RestoreSource(); };
     }
-    void ShowLine(string line, string status, int id, bool next = false, int speaker = -1, int num = -1, int revision = 0)
+    void ShowLine(string line, string status, int id, bool next = false, int speaker = -1, int num = -1, int revision = 0,
+        long recoveryEnd = long.MaxValue)
     {
-        if (!ended) BeginInvoke(() =>
+        if (!ended && Subtitles.Displayable(line)) BeginInvoke(() =>
         {
-            if (id == epoch)
+            if (!ended && id == epoch && Interlocked.Read(ref lastUtterance) <= recoveryEnd)
             {
-                Text = "Translator • " + sourceName + " • " + audioStatus + " • " + status + " • Context " + (enabled ? state : "off");
+                Text = "Translator • " + sourceName + " • " + audioStatus + " • " + status + " • Context " + ContextStatus;
                 if (speaker <= -2 && (!background || !backgroundAllowed || (speaker == -3) != singing)) return;
                 if (next && caption.Tag is Subtitle last && last.Speaker >= -1) PaintLine(history, last);
                 if (speaker <= -2) backgroundAt=Environment.TickCount64;
@@ -174,12 +223,24 @@ partial class Live : Form
                     if (label.Tag is Subtitle sub && sub.Line == line && sub.Speaker == -1)
                         PaintLine(label,sub with { Speaker=who });
             }
-            if (message.Length > 0 && backgroundAllowed && Interlocked.Read(ref lastMain) <= end)
+            if (Subtitles.Displayable(message) && backgroundAllowed && Interlocked.Read(ref lastMain) <= end)
             {
                 notice = message;
                 noticeEnd = end;
                 backgroundAt = Environment.TickCount64;
             }
+            RefreshView();
+        });
+    }
+    // A failed new turn has no caption of its own. Keep its predecessor only as history.
+    void RetirePrevious(int id, int previous)
+    {
+        if (ended) return;
+        BeginInvoke(() => {
+            if (ended || epoch != id || caption.Tag is not Subtitle last || last.Line != previous) return;
+            if (last.Speaker >= -1) PaintLine(history,last);
+            caption.Tag = null;
+            caption.Text = "";
             RefreshView();
         });
     }
@@ -198,7 +259,7 @@ partial class Live : Form
     volatile bool backgroundAllowed = true;
     volatile bool background, singing;
     volatile string ambient = "";
-    long lastSpeech, backgroundAt;
+    long lastSpeech, backgroundAt, lastUtterance;
     long sessionStart, lastMain, lastCheck, lastVoiced, lastWeak;
     int voiced;
     readonly VoiceWindow voiceWindow = new();
@@ -233,7 +294,8 @@ partial class Live : Form
             Array.Copy(raw,0,original,offset,first);
             Array.Copy(raw,first,original,0,raw.Length-first);
             received += frame.Length;
-            string detected = reading?.Id == id && reading.Votes >= 2 ? reading.Label : "";
+            if (reading?.Id != id) reading = null;
+            string detected = reading?.Votes >= 2 ? reading.Label : "";
             // A familiar voice wins over the scene classifier, even over music.
             bool familiar = speech && (!strong || detected != "") &&
                 voices.Speaker(id,received,Math.Max(sessionStart,received-32000)) >= 0;
@@ -280,7 +342,10 @@ partial class Live : Form
             }
             bool use = main || (distant && (weak || song));
             samples.AddRange(background ? raw : frame);
-            if (use) { silence = 0; voiced += frame.Length; previewEnd = -1; }
+            if (use) {
+                Interlocked.Exchange(ref lastUtterance,received);
+                silence = 0; voiced += frame.Length; previewEnd = -1;
+            }
             else silence += frame.Length;
             if (speech) lastVoiced = received;
             if (speech && !main) lastWeak = received;
@@ -319,6 +384,29 @@ partial class Live : Form
             return window;
         }
     }
+
+    // Use the already loaded Mandarin translator, serially with the main decode.
+    // One attempt per confirmed turn, independent of the optional context server.
+    static async Task<string> Recover(WhisperProcessor mandarin, float[] data, bool distant, bool lyrics)
+    {
+        const int budgetMs = 900;
+        using var timeout = new CancellationTokenSource(budgetMs);
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            string translated = "";
+            await foreach (var s in mandarin.ProcessAsync(data, timeout.Token))
+            {
+                if (distant && s.NoSpeechProbability > (lyrics ? .75f : .60f)) continue;
+                translated += s.Text;
+            }
+            if (timeout.IsCancellationRequested || watch.ElapsedMilliseconds >= budgetMs) return "";
+            var result = Subtitles.Clean(translated);
+            return Subtitles.Displayable(result) ? result : "";
+        }
+        catch (Exception) { return ""; } // A failed retry must not stop recognition.
+    }
+
     async Task Run()
     {
         try
@@ -332,14 +420,22 @@ partial class Live : Form
                 return language == null ? builder.WithLanguageDetection().WithTranslate()
                     : language == "en" ? builder.WithLanguage("en") : builder.WithLanguage("zh").WithTranslate();
             }
+            // Lightweight processor settings share one factory and one serial worker.
+            WhisperProcessor Detail(string language = null) =>
+                Settings(language).WithBeamSearchSamplingStrategy(o => o.WithBeamSize(3)).Build();
             using var opening = Settings(tokens:10).Build();
             using var mandarin = Settings("zh").Build();
             using var english = Settings("en").Build();
             using var fast = Settings().Build();
-            using var careful = Settings().WithBeamSearchSamplingStrategy(o => o.WithBeamSize(3)).Build();
-            string backend = RuntimeOptions.LoadedLibrary.ToString();
+            using var careful = Detail();
+            using var zhOpening = Settings("zh",10).Build();
+            using var enOpening = Settings("en",10).Build();
+            using var zhDetail = Detail("zh");
+            using var enDetail = Detail("en");
+            backend = RuntimeOptions.LoadedLibrary.ToString();
 
-            await foreach (var segment in opening.ProcessAsync(new float[25600])) { }
+            var warmup = mode switch { InputMode.English => enOpening, InputMode.Mandarin => zhOpening, _ => opening };
+            await foreach (var segment in warmup.ProcessAsync(new float[25600])) { }
             bool contextStarted = false;
             int num = 0, revision = 0, previousVoice = -1;
             bool light = false, next = false; int current = -1, lastEpoch = 0;
@@ -347,29 +443,39 @@ partial class Live : Form
             int confirmations = 0;
             long detectedAt = 0;
             long pending = -1;
-            Action delayedFinish = null;
+            Func<Task> delayedFinish = null;
             bool turnHadPrompt = false, turnHadHuman = false;
+            var lastMode = mode;
             while (!ended)
             {
-                if (!contextStarted && enabled) { contextStarted=true; _ = Task.Run(context.Start); }
+                // Keep an already started context worker warm and idle across switches.
+                if (!contextStarted && ContextActive) { contextStarted=true; _ = Task.Run(context.Start); }
                 await audioReady.WaitAsync();
                 if (ended) break;
+                // Confirmation can arrive on either side of the preview result. Never
+                // wait on inference with the capture lock held, or finish a resumed turn.
+                bool confirmed;
+                lock (samples) confirmed = lastEpoch == epoch && pending >= 0 && confirmedEnd == pending;
+                if (confirmed)
+                {
+                    if (delayedFinish != null) await delayedFinish();
+                    delayedFinish = null; turnHadPrompt = turnHadHuman = false;
+                    next = true; current = -1; confirmations = 0; pending = -1;
+                }
                 float[] data; int id, tail, cg; bool final, distant, preview, lyrics;
+                InputMode selected;
                 long clock;
                 lock (samples)
                 {
-                    id = epoch; cg = contextGen;
+                    id = epoch; cg = contextGen; selected = mode;
                     if (lastEpoch != id) {
-                        current = previousVoice = -1; next = false; lastEpoch = id; confirmations = 0;
+                        if (lastMode != selected) light = false;
+                        lastMode = selected;
+                        lastLanguage = ""; detectedAt = 0;
+                        current = previousVoice = -1; next = num > 0; lastEpoch = id; confirmations = 0;
                         pending = -1; delayedFinish = null; turnHadHuman = turnHadPrompt = false;
                     }
                     if (paused || !connected) continue;
-                    if (pending >= 0 && confirmedEnd == pending)
-                    {
-                        delayedFinish?.Invoke();
-                        delayedFinish = null; turnHadPrompt = turnHadHuman = false;
-                        next = true; current = -1; confirmations = 0; pending = -1;
-                    }
                     distant = background; lyrics = singing;
                     tail = silence; clock = received - tail;
                     if (!ReadyToDecode()) continue;
@@ -414,9 +520,14 @@ partial class Live : Form
                 // Always detect on new turns and finals. Reuse two agreeing detections
                 // for one intermediate pass at most, never across a speaker change.
                 if (next || distant) confirmations = 0;
-                bool reuse = !final && confirmations >= 2 && clock - detectedAt <= 11200;
-                var p = refine ? careful : reuse ? (lastLanguage == "en" ? english : mandarin)
-                    : !final && end <= 15872 ? opening : fast;
+                bool reuse = selected == InputMode.Auto && !final && confirmations >= 2 && clock - detectedAt <= 11200;
+                bool early = !final && end <= 15872;
+                var p = selected switch {
+                    InputMode.Mandarin => refine ? zhDetail : early ? zhOpening : mandarin,
+                    InputMode.English => refine ? enDetail : early ? enOpening : english,
+                    _ => refine ? careful : reuse ? (lastLanguage == "en" ? english : mandarin)
+                        : early ? opening : fast
+                };
                 var sw = Stopwatch.StartNew(); string line = "";
                 string language = "";
                 await foreach (var s in p.ProcessAsync(data))
@@ -425,16 +536,27 @@ partial class Live : Form
                     language = s.Language;
                     line += s.Text;
                 }
-                bool en = language == "en";
-                timing = $"{(lyrics ? "Vocals  " : "")}{backend}   {language.ToUpperInvariant()}   ·   {(refine ? "Detail" : "Live")} {sw.ElapsedMilliseconds} ms";
-                light = sw.ElapsedMilliseconds > 490;
-                if (epoch != id || (distant && (!backgroundAllowed || !background || lyrics != singing ||
-                    Interlocked.Read(ref lastMain) > clock))) continue;
+                long processingMs = sw.ElapsedMilliseconds;
+                string route = selected switch {
+                    InputMode.Mandarin => "Forced ZH · Translate",
+                    InputMode.English => "Forced EN · Transcribe",
+                    _ => $"Auto{(reuse ? " cached" : "")} " + (language switch {
+                        "en" => "EN · Transcribe", "zh" => "ZH · Translate", _ => "—"
+                    })
+                };
+                string status = $"{route} · {(lyrics ? "Vocals " : refine ? "Detail " : "")}{processingMs} ms";
+                lock (samples) {
+                    if (epoch != id) continue;
+                    timing = status;
+                    light = processingMs > 490;
+                }
+                if (distant && (!backgroundAllowed || !background || lyrics != singing ||
+                    Interlocked.Read(ref lastMain) > clock)) continue;
                 if (preview)
                 {
                     lock (samples) final = confirmedEnd == clock;
                 }
-                if (!reuse)
+                if (selected == InputMode.Auto && !reuse)
                 {
                     confirmations = language == "" || final ? 0 : language == lastLanguage ? confirmations + 1 : 1;
                     lastLanguage = language;
@@ -446,8 +568,7 @@ partial class Live : Form
                     voice = verified;
                     if (voice >= 0 && current < 0) current = voice;
                 }
-                line = Subtitles.Dialogue(line);
-                line = Regex.Replace(line.Trim(), @"(.{5,}?)((?:\s*\1){2,})", "$1", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+                line = Subtitles.Clean(line);
                 bool synthetic = !lyrics && (voices.Device(id,start,clock) ||
                     (voice < 0 && Interlocked.Read(ref lastSynthetic) > start + 4800));
                 var decision = lyrics ? new DevicePrompts.Decision(line,"",false)
@@ -455,32 +576,63 @@ partial class Live : Form
                 bool prompt = decision.Notice.Length > 0;
                 if (prompt) { confirmations = 0; turnHadPrompt = true; }
                 line = decision.Dialogue;
-                if (prompt && line.Length == 0 && !next && num > 0)
+                bool device = prompt && line.Length == 0 && !lyrics;
+                bool invalid = Subtitles.HasHan(device ? decision.Notice : line);
+                int number = next ? 0 : num;
+                if (device && !invalid && number > 0)
                 {
-                    Withdraw(id,num);
+                    Withdraw(id,number);
+                    number = 0;
                     next = true;
                 }
-                if (line.Length > 0)
+                void Display(string words, bool recovered)
                 {
-                    if (next || num == 0) num++;
-                    revision++;
-                    ShowLine(line, "Large-v3 " + (en ? "English" : refine ? "detail" : "live") + " • " + backend + " • " + sw.ElapsedMilliseconds + " ms", id, next, voice, num, revision);
+                    if (number == 0) number = ++num;
+                    ShowLine(words, $"Large-v3 • {backend} • {status}",
+                        id, next, voice, number, ++revision, recovered ? clock : long.MaxValue);
                     previousVoice = voice;
-                    if (language == "zh" && final && !turnHadPrompt && (!distant || lyrics) && enabled && epoch == id && contextGen == cg)
-                        context.Add(cg, num, voice, line, data, lyrics || light ? null : OriginalWindow(start,end+tail), !light);
                     next = false;
                 }
-                if (final || preview)
+                if (Subtitles.Displayable(line)) Display(line,false);
+
+                async Task Complete()
                 {
+                    if (ended || epoch != id) return;
+                    bool allowNotice = device && DevicePrompts.AllowNotice(language,
+                        !turnHadHuman && Interlocked.Read(ref lastMain) <= clock,backgroundAllowed);
+                    string message = allowNotice && !invalid ? decision.Notice : "";
+                    if (invalid)
+                    {
+                        if (number == 0 && !distant && !device) RetirePrevious(id,num);
+                        bool Current() => !ended && epoch == id && Interlocked.Read(ref lastUtterance) <= clock
+                            && (!distant || (backgroundAllowed && background && lyrics == singing));
+                        if (selected != InputMode.English && language == "zh" && (!device || allowNotice) && Current())
+                        {
+                            string recovered = await Recover(mandarin,data,distant,lyrics);
+                            if (Current() && recovered.Length > 0)
+                            {
+                                if (device) message = recovered;
+                                else
+                                {
+                                    var check = lyrics ? new DevicePrompts.Decision(recovered,"",false)
+                                        : DevicePrompts.Check(recovered,synthetic,voice >= 0,true);
+                                    if (check.Dialogue.Length > 0) Display(check.Dialogue,true);
+                                }
+                            }
+                        }
+                    }
+                    else if (number > 0 && line.Length > 0 && language == "zh" && !turnHadPrompt &&
+                        (!distant || lyrics) && selected != InputMode.English)
+                    {
+                        lock (samples)
+                            if (epoch == id && ContextActive && contextGen == cg)
+                                context.Add(cg,number,voice,line,data,lyrics || light ? null : OriginalWindow(start,end+tail),!light);
+                    }
                     bool human = !distant && !turnHadPrompt && !decision.Hold && line.Length > 0;
-                    bool device = prompt && line.Length == 0 && !lyrics;
-                    string message = device && DevicePrompts.AllowNotice(language,
-                        !turnHadHuman && Interlocked.Read(ref lastMain) <= clock,backgroundAllowed)
-                        ? decision.Notice : "";
-                    int number = num;
-                    if (final) FinishTurn(id,start,clock,number,human,device,message);
-                    else delayedFinish = () => FinishTurn(id,start,clock,number,human,device,message);
+                    FinishTurn(id,start,clock,number,human,device,message);
                 }
+                if (final) await Complete();
+                else if (preview) delayedFinish = Complete;
                 if (!prompt && !distant && line.Length > 0 && voice >= 0) turnHadHuman = true;
                 if (final) {
                     next = true; current = -1; pending = -1;
@@ -495,6 +647,23 @@ partial class Live : Form
 static class Subtitles
 {
     public static bool Supported(string language) => language is "en" or "zh";
+    // Check whole Unicode scalars, including supplementary extensions and compatibility
+    // ideographs. Never salvage a mixed sentence by deleting part of what was said.
+    public static bool HasHan(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+            if (rune.Value is >= 0x2E80 and <= 0x2FDF or 0x3005 or 0x3007
+                or >= 0x3021 and <= 0x3029 or >= 0x3038 and <= 0x303B
+                or >= 0x31C0 and <= 0x31EF or >= 0x3220 and <= 0x3247 or >= 0x3280 and <= 0x32B0
+                or >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF
+                or >= 0xF900 and <= 0xFAFF or >= 0x1F200 and <= 0x1F2FF
+                or >= 0x20000 and <= 0x2FA1F or >= 0x30000 and <= 0x3FFFD)
+                return true;
+        return false;
+    }
+    public static bool Displayable(string text) => !string.IsNullOrWhiteSpace(text) && !HasHan(text);
+    public static string Clean(string text) => Regex.Replace(Dialogue(text), @"(.{5,}?)((?:\s*\1){2,})",
+        "$1", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
     // Strip stage directions from either pass while preserving dialogue about music.
     public static string Dialogue(string text)
     {

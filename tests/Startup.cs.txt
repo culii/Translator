@@ -1,0 +1,141 @@
+using System.Diagnostics;
+using Microsoft.Win32;
+
+// Compiled into an isolated copy. Keep Main, Shown, the live workers, native
+// dependencies and message loop. Only process IDs created here may be captured.
+partial class Live
+{
+    volatile bool warm;
+    static readonly string[] args = Environment.GetCommandLineArgs();
+    static long Elapsed => (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+    static void Require(bool ok,string name)
+    {
+        if (!ok) throw new Exception(name);
+    }
+    static async Task Until(Func<bool> ok, string name, int seconds=15)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!ok() && watch.Elapsed.TotalSeconds < seconds) await Task.Delay(20);
+        Require(ok(),name);
+    }
+    static async Task Sample(string name)
+    {
+        await Task.Delay(1500);
+        Console.WriteLine($"sample {Environment.ProcessId} {name}");
+        await Task.Delay(2000);
+    }
+    // An unowned, offscreen window appears in AppSource.List without a taskbar button.
+    sealed class SilentWindow : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+        protected override CreateParams CreateParams {
+            get { var p=base.CreateParams; p.ExStyle=(p.ExStyle & ~0x40000) | 0x80; return p; }
+        }
+    }
+    static bool SilentSource()
+    {
+        if (args[1]!="silent") return false;
+        using var parent = Process.GetProcessById(int.Parse(args[2]));
+        using var form = new SilentWindow { StartPosition=FormStartPosition.Manual, Location=new(-10000,-10000),
+            Text="Silent capture test" };
+        form.Shown += async (_,_) => { await parent.WaitForExitAsync(); form.Close(); };
+        Application.Run(form);
+        return true;
+    }
+    static async Task<AppSource> NewSource()
+    {
+        using var p = Process.Start(new ProcessStartInfo(Application.ExecutablePath,$"silent {Environment.ProcessId}") {
+            UseShellExecute=false, CreateNoWindow=true
+        });
+        await Until(()=>{p.Refresh(); return p.MainWindowHandle!=0;},"silent window");
+        return new AppSource(p.Id,p.StartTime.ToFileTimeUtc(),p.ProcessName,"Silent capture test","Idle");
+    }
+    async Task NativeSources()
+    {
+        var one = await NewSource();
+        Registry.SetValue(SettingsKey,"Source",Fingerprint(one));
+        await RestoreSource();
+        await Until(()=>audioStatus=="Listening","native reconnect");
+        Require(sourceName.EndsWith($"({one.Pid})"),"source identity");
+        var first = capture;
+        SetMode(InputMode.English);
+        Reset(false);
+        SetMode(InputMode.Auto);
+        Require(paused,"switch during pause");
+        Reset(false);
+        SetMode(InputMode.Mandarin);
+        Require(first==capture && connected && !paused && !first.IsCancellationRequested,"capture changed");
+        var two = await NewSource();
+        StartSource(two);
+        await Until(()=>audioStatus=="Listening","replacement source");
+        Require(connected && capture!=first && sourceName.EndsWith($"({two.Pid})"),"replacement identity");
+        StopSource();
+        Registry.SetValue(SettingsKey,"Source","");
+        Console.WriteLine("native reconnect/switch/pause/resume/change/stop=pass");
+    }
+    void SyntheticTurn()
+    {
+        var bytes=File.ReadAllBytes("outputs/replay/zh.pcm");
+        var pcm=new short[bytes.Length/2];
+        Buffer.BlockCopy(bytes,0,pcm,0,bytes.Length);
+        lock(samples) {
+            connected=true;
+            for(int i=0;i+512<=pcm.Length;i+=512) {
+                var frame=Array.ConvertAll(pcm[i..(i+512)],x=>x/32768f);
+                Input(frame,true,true,epoch,null,frame,false);
+            }
+            float[] silenceFrame=new float[512];
+            for(int i=0;i<16;i++) Input(silenceFrame,false,true,epoch,null,silenceFrame,false);
+        }
+    }
+    async Task TestStartup()
+    {
+        try {
+            Require(mode.ToString()==args[1] && enabled==bool.Parse(args[2]),"preference");
+            Console.WriteLine($"mode={mode} preference={enabled} shownMs={Elapsed}");
+            await Until(()=>warm,"warmup",60);
+            Console.WriteLine($"warmMs={Elapsed} backend={backend}");
+            if(ContextActive) {
+                await Until(()=>state=="ready", "context ready",60);
+                Console.WriteLine($"contextReadyMs={Elapsed}");
+            }
+            await Sample($"{mode}-{ContextStatus}");
+            Require(ContextEngine.Starts==(ContextActive?1:0),"unexpected server start");
+            Options();
+            var input = menu.Items.OfType<ToolStripMenuItem>().Single(x=>x.Text=="Input language");
+            var choices=input.DropDownItems.Cast<ToolStripItem>().ToArray();
+            Require(choices.Length==3 && choices.Count(i=>i.Text.EndsWith("✓"))==1 &&
+                choices[(int)mode].Text.EndsWith("✓"),"menu selection");
+            if(mode==InputMode.English) {
+                Require(!menu.Items.Cast<ToolStripItem>().Single(x=>x.Text.StartsWith("Mandarin context")).Enabled,"context menu");
+                choices[1].PerformClick();
+                Require(SavedMode()==InputMode.Mandarin && ContextActive,"menu preference");
+                await Until(()=>state=="ready","lazy context",60);
+                Console.WriteLine($"lazyReadyMs={Elapsed}");
+                await Sample("Mandarin-after-English");
+                for(int i=0;i<60;i++) SetMode((InputMode)(i%3));
+                await Sample("English-after-switches");
+                Require(ContextEngine.Starts==1,"duplicate context workers");
+                SetMode(InputMode.Mandarin);
+            } else if(mode==InputMode.Mandarin && !enabled) {
+                await NativeSources();
+                Require(ContextEngine.Starts==0,"disabled context cold start");
+            } else if(mode==InputMode.Mandarin) {
+                SyntheticTurn();
+                await Until(()=>revisionMs>0,"real review");
+                Require(caption.Tag!=null && Subtitles.Displayable(caption.Text),"real caption");
+                Console.WriteLine($"reviewMs={revisionMs} revised={caption.Text.EndsWith("✓")} submissions={ContextEngine.Hearings}");
+                SyntheticTurn();
+                await Until(()=>ContextEngine.Hearings==2,"pending review");
+                SetMode(InputMode.English);
+                await Until(()=>ContextEngine.Discarded>0,"obsolete context");
+                Require(caption.Tag==null && history.Tag==null && revisionMs==0,"obsolete display");
+                Console.WriteLine("pending-real-review=discarded");
+            }
+            Console.WriteLine("startup=pass");
+        } catch(Exception ex) {
+            Console.WriteLine($"startup=failed {ex.Message}");
+            Environment.ExitCode=1;
+        } finally { Close(); }
+    }
+}
